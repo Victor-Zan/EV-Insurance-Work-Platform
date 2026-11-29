@@ -1,0 +1,51 @@
+{
+  "verifiedAt": "2026-11-29T17:57:29+08:00",
+  "repository": "Victor-Zan/EV-Insurance-Work-Platform",
+  "snapshotBranch": "codex/cloud-deployment-sync-20261129",
+  "sourceCommit": "6054f7d38f68566b446615972ba96771d535e4c8",
+  "fullReleaseCommit": "02b0a40bb3381029787ef5a918cec14b3995828b",
+  "previousFullReleaseCommit": "a1a278ec7ea28a45a15370f28fd3a369cc17ec01",
+  "h5Commit": "02b0a40bb3381029787ef5a918cec14b3995828b",
+  "frontendPatch": {
+    "commit": "6054f7d38f68566b446615972ba96771d535e4c8",
+    "change": "remove-circled-copy",
+    "appliedAt": "20261129-175214"
+  },
+  "health": "UP",
+  "verificationScope": "Latest frontend patch manifest only; not all retained assets or database contents",
+  "verifiedFileCount": 23,
+  "allFilesMatch": true,
+  "files": {
+    "index.html": "7d63468b59be9819fc0eb2e59189d945087757fe3a235e0ab73e39b3f568ea89",
+    "assets/AnalyticsView-DdaCFca2.js": "3229b47ae438c4aa916c2191d80015e37eaa7b0162901fe5d62de44987a43ca3",
+    "assets/ComplaintsWorkbenchView-B9-lkJJe.js": "7fb21487b971ceb5aa756f47eb147494d73acde53cf6ef319895b77216fd153f",
+    "assets/FundsImportPanel-BQpwAaQx.js": "0cc575a988630cce2bd5c6a740574d41508a3c148eca9d4a81a656b8a7f7100a",
+    "assets/FundsImportsView-DNHnDZI3.js": "1c74c4d3fb96163b31ab93334e28968420a706d96918c392c94cfb3398fff3d7",
+    "assets/FundsNavigation-DNRjM-0N.js": "d497b6d8a21121bde01e97f12705d73232af5817037c7bedd6d9a4300f682a63",
+    "assets/FundsWorkbenchView-Dkpxl55o.js": "f098bb1b2637db7250165e71e7c42ae86aff3c10b0622d65b2f37ec55f265ee5",
+    "assets/HistoricalCasesView-BGhbYxWq.js": "3fee41874e9737d72706a8be44217d453ab830366194cd7ad6a82442d24b984f",
+    "assets/HomeView-mSZempZH.js": "40df3a39308c31c099801634b3252f490b8549bd20baf7ac7106136b209a1538",
+    "assets/index-BVWOYY0_.js": "5aba15ac404507903180625591fa44de6793c0399805aecff9b658b6e65e5def",
+    "assets/intake-zip-B6bQ5-B1.js": "3cb47ea344fcfe1355a7097be523f35f86e8bfdd900eb28d2ca643cdcb7b6c8c",
+    "assets/main-BaYn8bsS.js": "c64412178d169ce0c22d0fbbb02a23c266eec397477e996f6a077395656d04f8",
+    "assets/message-CnfTMUwa.js": "9e7c2d177149c796b79af1befc46bd85a69b0eb34a7c7c7d8604a94cbc62af13",
+    "assets/NotificationPanel-BWtyYCdn.js": "79ccca0dc294f9e630f5e6ab52a2b961a8a8c43d3fda19920f9fa3f9cb24a214",
+    "assets/OcrIntakeView-B0mN0kSX.js": "b4ce9c224d910b1e935454f0aaf2f6a0894276233d9d8cc25f16446b6b709c04",
+    "assets/quotation-pBeL812S.js": "afb4302b905935bcbe2a95dd626c51b0e981d82d76a3e593bffcdac6c26cbb5a",
+    "assets/ReferencePricesView-CoZcR-1q.js": "537b2a4dfadab864b53168b6a7aeabbf745865c7859bf72ee10ce3de99460094",
+    "assets/RegionsView-D_Mbfu3X.js": "30d716a1662cce59afe81b4d6d60244409c7a68db61962d5d7dd09446e0bfdb0",
+    "assets/ShopsView-Bo19H2eO.js": "1dec198ee5fd1d55fe83703a9b54600297edf721adc86abd497ba4ff09013dcd",
+    "assets/WorkOrderDetailView-C1eoNHxD.css": "13211f78b6d2ea8565a9e6a9228bdffce8f971bccc57ee9f75de01034e7d5c59",
+    "assets/WorkOrderDetailView-CtKysl6d.js": "5eba1d40186e9a7c9795223a77e8ae309f978bb29c4a4be43cb9b38ffbb55648",
+    "assets/WorkOrderSettingsView-CQ01_f9d.js": "8ac241c54bebbf75d8ed79f2a99535ba840dc6404d2872ccb7e10a2c71501991",
+    "assets/WorkOrdersView-Bk3HuaWM.js": "64de9502f677d739b2f36e8a19fbf152275b689b1604dbe53d47b13d31d63656"
+  },
+  "previousValidation": {
+    "frontendCommit": "6054f7d38f68566b446615972ba96771d535e4c8",
+    "lint": true,
+    "typecheck": true,
+    "testsPassed": 317,
+    "build": true
+  },
+  "serverModifiedBySnapshot": false
+}
