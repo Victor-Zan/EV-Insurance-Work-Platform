@@ -47,7 +47,10 @@ public final class AmapMapProvider implements MapProvider {
 
     public List<AddressCandidate> resolve(Address a){
         GuangdongAddress.validate(a);
-        return get("/v3/geocode/geo",Map.of("address","广东省"+a.city()+a.district()+a.detail().trim(),"city",a.cityAdcode()),root->{
+        String detail=a.detail().trim();
+        // Strip only matching leading administrative components, never names in the address body.
+        for(String prefix:List.of("广东省",a.city(),a.district()))if(detail.startsWith(prefix))detail=detail.substring(prefix.length()).stripLeading();
+        return get("/v3/geocode/geo",Map.of("address","广东省"+a.city()+a.district()+detail,"city",a.cityAdcode()),root->{
         var nodes=root.path("geocodes");if(!nodes.isArray()||nodes.isEmpty())throw MapFailure.of("NO_RESULT");
         if(nodes.size()>20)throw MapFailure.of("BAD_RESPONSE");
         var result=new ArrayList<AddressCandidate>();

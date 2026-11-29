@@ -31,7 +31,8 @@ public class AutomaticDispatchService {
         this.orders=orders;this.workOrders=workOrders;this.regions=regions;this.locations=locations;this.recommendations=recommendations;this.data=data;this.provider=provider;this.store=store;this.simulations=simulations;
     }
     public record Input(String address,boolean corrected,Long districtId,MapProvider.Point point,boolean retry,UUID requestKey){}
-    public record Result(UUID id,String status,String message,String inputAddress,String source,String accidentRegion,String parkingRegion,MapProvider.AddressCandidate location,MapRecommendationService.Result recommendation,Long selectedShopId,Instant expiresAt,boolean approximate,boolean simulation){}
+    public record Result(UUID id,String status,String message,String inputAddress,String source,String accidentRegion,String parkingRegion,MapProvider.AddressCandidate location,MapRecommendationService.Result recommendation,Long selectedShopId,Instant expiresAt,boolean approximate,boolean simulation,
+                         @io.swagger.v3.oas.annotations.media.Schema(description="已核验的接车区县ID；未确定或计划过期时为空，供显式地标候选搜索使用") Long parkingRegionId){}
     private static final class Plan {
         final UUID id,caseId;final long actor,version;final String address,source;final Instant expires;
         volatile String status="RUNNING",message="正在定位并计算合作网点道路距离";
@@ -103,7 +104,7 @@ public class AutomaticDispatchService {
     private Result readExisting(UUID caseId,AutomaticDispatchStore.Attempt attempt){
         var p=plans.get(attempt.id());
         if(p!=null)return result(caseId,p.id);
-        return new Result(attempt.id(),"EXPIRED","先前任务已失效或服务已重启，请明确重新计算；刷新不会再次调用高德",null,null,null,null,null,null,null,attempt.expires(),false,simulations.enabled());
+        return new Result(attempt.id(),"EXPIRED","先前任务已失效或服务已重启，请明确重新计算；刷新不会再次调用高德",null,null,null,null,null,null,null,attempt.expires(),false,simulations.enabled(),null);
     }
     public Result result(UUID caseId,UUID id){
         var p=owned(caseId,id);ensureCurrent(p);
@@ -114,7 +115,7 @@ public class AutomaticDispatchService {
         }
         return view(p);
     }
-    private Result expired(Plan p,String message){return new Result(p.id,"EXPIRED",message,p.address,p.source,locations.regionLabel(p.accidentDistrict),locations.regionLabel(p.parkingDistrict),p.location,null,null,p.expires,p.approximate,p.simulation);}
+    private Result expired(Plan p,String message){return new Result(p.id,"EXPIRED",message,p.address,p.source,locations.regionLabel(p.accidentDistrict),locations.regionLabel(p.parkingDistrict),p.location,null,null,p.expires,p.approximate,p.simulation,null);}
     private Plan owned(UUID caseId,UUID id){var actor=access();var p=plans.get(id);if(p==null||p.actor!=actor.id()||!p.caseId.equals(caseId))throw ApiException.missing("Automatic dispatch plan");return p;}
     record DirectoryContext(long version,long accidentDistrict,long parkingDistrict,MapProvider.AddressCandidate location,String accidentAddress,boolean approximate){}
     DirectoryContext directoryContext(UUID caseId,UUID id){
@@ -128,7 +129,7 @@ public class AutomaticDispatchService {
     }
     private Result view(Plan p){
         Long selected=("READY".equals(p.status)||"APPROXIMATE".equals(p.status)&&p.comparisonComplete)&&p.recommendation!=null?p.recommendation.shops().records().stream().filter(r->"READY".equals(r.status())&&r.metres()!=null).map(MapRecommendationService.Row::shopId).findFirst().orElse(null):null;
-        return new Result(p.id,p.status,p.message,p.address,p.source,p.accidentDistrict==0?null:locations.regionLabel(p.accidentDistrict),p.parkingDistrict==0?null:locations.regionLabel(p.parkingDistrict),p.location,p.recommendation,selected,p.recommendation==null?p.expires:p.recommendation.expiresAt(),p.approximate,p.simulation);
+        return new Result(p.id,p.status,p.message,p.address,p.source,p.accidentDistrict==0?null:locations.regionLabel(p.accidentDistrict),p.parkingDistrict==0?null:locations.regionLabel(p.parkingDistrict),p.location,p.recommendation,selected,p.recommendation==null?p.expires:p.recommendation.expiresAt(),p.approximate,p.simulation,p.parkingDistrict==0?null:p.parkingDistrict);
     }
     @Transactional public WorkOrderViews.WorkOrder dispatch(UUID caseId,UUID planId,WorkOrderRequests.Dispatch request,String key){
         var actor=access();
