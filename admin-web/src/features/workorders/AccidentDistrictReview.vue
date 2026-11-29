@@ -52,7 +52,6 @@ onMounted(loadRegions)
  <section class="accident-review" aria-label="事故区县人工核对">
   <h3>事故区县</h3>
   <p>当前：{{ currentName||(order.accidentRegionId?'已登记（区县ID '+order.accidentRegionId+'）':'缺失，请人工核实并补全') }}</p>
-  <p>用于网点服务资格，与下方车辆当前停放位置独立；不得为匹配目标网点修改事故事实。城市级服务关系不会自动扩展为区县。</p>
   <details :open="!order.accidentRegionId">
    <summary>人工核对或更正事故区县</summary>
    <p>依次选择实际事故发生的省份、城市和区县，无需输入编码。选择不会自动保存，也不会读取停车位置来代填。</p>

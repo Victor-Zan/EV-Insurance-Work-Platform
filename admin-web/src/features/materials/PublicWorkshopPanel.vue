@@ -82,7 +82,7 @@ onUnmounted(()=>{clearInterval(clock);generation++})
 <template>
  <article class="public-workshops" :aria-busy="busy">
   <header><div><span>02 · 选择维修门店</span><h3>智能分拨候选</h3></div><button type="button" :disabled="busy||!ready||!canSearch" @click="search(1,true)">{{ phase==='search'?'正在查询维修门店…':phase==='routes'?'正在计算道路距离…':result?'重新查询并排序':'查询附近维修门店' }}</button></header>
-  <p v-if="!ready" class="warning">{{ !settings?.enabled?'此功能未启用，请使用原人工派单。':'请先确认并保存上方车辆停车位置。' }}</p>
+  <p v-if="!settings?.enabled" class="warning">此功能未启用，请使用原人工派单。</p>
   <p v-if="phase" role="status">{{ phase==='search'?'正在查询门店…':'正在计算道路距离…' }}</p><p v-if="routeSummary&&!expired" role="status">{{ routeSummary }}</p>
   <p v-if="error" class="error" role="alert">{{ error }}</p>
   <p v-if="expired" class="warning">结果已过期，请重新查询。</p>

@@ -31,7 +31,6 @@ watch(()=>confirmed.value?.token,()=>{publicMarkers.value=[];publicFocus.value=u
 const reverseAvailable=computed(()=>operationAvailable('REVERSE'))
 const geocodeAvailable=computed(()=>operationAvailable('GEOCODE')),drivingAvailable=computed(()=>operationAvailable('DRIVING'))
 const estimate=ref<{candidates:number;maximumRouteCalls:number;routesRemaining:number|null;fits:boolean}>(),estimateFresh=ref(false)
-const resolveReasons=computed(()=>[...(!searchAvailable.value?['位置搜索额度尚未开放或已用完']:[]),...(!city.value?['请选择车辆停放城市']:[]),...(!district.value?['请选择车辆停放区县']:[]),...(detail.value.trim().length<4?['请填写至少4个字符的地址']:[]),...(detail.value.trim().length>searchMaximum.value?[`地址最多${searchMaximum.value}个字符，请修改后再搜索`]:[])])
 async function loadBudget(){try{budget.value=(await client.get('/maps/locations/budget')).data.data}catch(e){budget.value={callsEnabled:false,reason:'无法确认地图调用状态，请刷新服务状态'};error.value=e instanceof Error?e.message:'服务状态读取失败'}}
 let generation=0
 const shopCity=ref(''),recommendation=ref<Recommendation>(),exclusions=ref<Exclusion[]>([]),excludedPage=ref(1),excludedTotal=ref(0)
@@ -101,8 +100,7 @@ onMounted(async()=>{await loadBudget();await regions('city');if(props.caseId)try
   <article class="dispatch-card location-card">
    <header class="dispatch-card-header"><div><span class="step-label">LOCATION / DISPATCH · 01 确认位置</span><h3>车辆当前停放位置</h3></div><span class="location-state" :class="{ready:confirmed}">{{ confirmed?'已确认':'待核对' }}</span></header>
    <p v-if="previewOnly" class="preview-notice" role="note">Mock交互预览：所有地址、网点与排序数值均为合成资料，不调用高德、不提交正式派单。</p>
-   <p class="section-hint">停车位置只用于送店距离；事故服务区县单独核实，不随选点改变。</p>
-   <AmapLocationMap v-if="!previewOnly" :point="selectedPoint??confirmed?.point??candidatePreview?.point" :confirmed="Boolean(confirmed)" :disabled="busy" :shops="recommendation?.shops.records" :selected-shop-id="props.selectedShopId" :public-shops="publicMarkers" :public-focus="publicFocus" @inspect="publicInspectedId=$event" @pick="pickRealPoint" @choose="selectShop"/>
+   <AmapLocationMap v-if="!previewOnly" :show-guidance="false" :point="selectedPoint??confirmed?.point??candidatePreview?.point" :confirmed="Boolean(confirmed)" :disabled="busy" :shops="recommendation?.shops.records" :selected-shop-id="props.selectedShopId" :public-shops="publicMarkers" :public-focus="publicFocus" @inspect="publicInspectedId=$event" @pick="pickRealPoint" @choose="selectShop"/>
    <DispatchMapCanvas v-else :preview="previewOnly" :confirmed="Boolean(confirmed)" :disabled="busy" :markers="previewMarkers" :label="confirmed?'已确认：'+confirmed.address:candidates.length?'待核对：'+(candidates[0]?.address??''):'尚未确认停车位置，请搜索地址或在合成预览中选点'" @pick="previewPick" @choose="selectShop"/>
    <div v-if="selectedPoint&&!previewOnly" class="query-confirmation"><p>暂选坐标（GCJ-02）：{{ selectedPoint.longitude.toFixed(6) }}，{{ selectedPoint.latitude.toFixed(6) }}。尚未确认车辆位置。</p><button type="button" class="primary-action" :disabled="busy||!district||!reverseAvailable" @click="verifyPoint">核验所选位置（最多1次逆地理核验）</button><p v-if="!district">请先选择停车城市和区县。</p><p v-else-if="!reverseAvailable">逆地理核验额度未开放或已用完。</p></div>
  <fieldset class="location-fields" :disabled="busy">
@@ -111,7 +109,6 @@ onMounted(async()=>{await loadBudget();await regions('city');if(props.caseId)try
   <button class="locate-button" type="button" :disabled="busy||!searchAvailable||!district||detail.trim().length<4||detail.trim().length>searchMaximum" @click="resolve">{{ busy?'搜索中…':'搜索位置' }}</button>
  </fieldset>
  <div v-if="districts.length<districtTotal" class="locate-actions"><button class="text-button" type="button" :disabled="busy" @click="regions('district')">加载更多区县</button></div>
-   <ul v-if="!busy&&resolveReasons.length" class="map-prerequisites" aria-label="地址解析尚缺条件"><li v-for="reason in resolveReasons" :key="reason">{{ reason }}</li></ul>
    <p v-if="!busy&&cities.length===0" class="inline-warning">暂无启用的广东城市资料，请联系管理员维护。</p>
    <ul v-if="candidates.length&&!confirmed" class="location-candidates" aria-label="待核对的地址候选"><li v-for="item in candidates" :key="item.token"><div><strong>{{ item.address }}</strong><small>{{ item.city }} / {{ item.district }} · {{ item.level }}</small></div><button type="button" :disabled="busy" @click="previewCandidate(item)">{{ candidatePreview?.token===item.token?'正在地图查看':'在地图上查看' }}</button><button v-if="item.status==='REQUIRES_CONFIRMATION'" :data-location-token="item.token" type="button" class="primary-action" :disabled="busy" @click="confirm(item)">{{ item.mock?'确认模拟停放位置':'确认停车位置' }}</button><span v-else class="inline-warning">{{ item.status==='REGION_MISMATCH'?'城市或区县不符，不能使用':'定位不够准确，请补充地址' }}</span></li></ul>
    <p v-if="!previewOnly&&searchAttempted&&!candidates.length" role="status" class="inline-warning">本页未找到位置；未自动扩大范围或改用其他接口。请补充地址或在地图上选点。</p>
