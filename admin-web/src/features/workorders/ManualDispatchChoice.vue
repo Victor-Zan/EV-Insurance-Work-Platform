@@ -51,7 +51,7 @@ watch(()=>[props.order.parkingAddress,props.order.parkingRegionId,props.order.di
 watch(()=>props.order.accidentRegionId,()=>{clearSelection();void moreShops()})
 onMounted(async()=>{pending();await Promise.all([regions(),moreShops()])})
 </script>
-<template><details class="manual-dispatch" :open="expanded"><summary>{{ expanded?'已导入网点与人工派单':'已导入网点（展开选择）' }}</summary>
+<template><details class="manual-dispatch" :open="expanded"><summary>{{ expanded?'已导入网点与人工派单':'备用人工派单（地图不可用时使用）' }}</summary>
  <p>服务资格按<strong>事故服务区县</strong>及网点启用、服务关系判断；<strong>车辆当前停放位置</strong>独立保存，不覆盖事故地址或事故区县。不需要真实地图Key、道路距离或推荐会话；仍通过原派单服务复核并提交。</p>
  <p>搜索后确认并保存的停车位置会同步到这里，无需重复保存。网点没有真实坐标时距离留空，仍可人工选择合格网点派单。</p>
  <label>车辆停放区域<select v-model="district" :disabled="busy" @change="changed"><option value="">请选择已核实区县</option><option v-if="district&&!rows.some(row=>String(row.id)===district)" :value="district">已保存区域（ID {{ district }}）</option><option v-for="row in rows" :key="row.id" :value="String(row.id)">{{ row.name }}</option></select></label>
