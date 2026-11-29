@@ -53,3 +53,36 @@ test('price import requires a preview and confirms the chosen batch on click wit
  await s.confirm();assert.deepEqual(calls,[{path:'/pricing/imports/previews/synthetic-preview/confirm',body:{confirmed:true}}]);assert.deepEqual(navigation,['/pricing/batches/8'])
  s.select({target:{files:[new File(['synthetic'],'next.csv')]}});await s.confirm();assert.equal(calls.length,1);assert.equal(s.preview.value,null)
 })
+
+
+const manualResult=()=>({queryId:'synthetic-manual-query',expiresAt:new Date(Date.now()+60000).toISOString(),page:1,hasMore:false,excluded:0,rows:[{id:'synthetic-manual-row',name:'合成维修门店',point:{longitude:113,latitude:23},source:'MANUAL'}]})
+const manualChoice={token:'synthetic-place',candidate:{address:'合成门店入口10号',city:'合成市',district:'合成区',status:'REQUIRES_CONFIRMATION',mock:false}}
+function nameSearchSetup(t,post){
+ const props=Vue.reactive({caseId:'synthetic-case',locationToken:'synthetic-parking',parkingReady:true,parkingDistrictId:7})
+ const calls=[],client={async get(){return {data:{data:{enabled:true,providerManaged:true}}}},async post(path,body,config){calls.push({path,body,config});return {data:{data:await post(path,body)}}}}
+ const f=setup('materials/PublicWorkshopPanel.vue',props,{httpClient:client});t.after(f.stop);f.context.settings.value={enabled:true,providerManaged:true};return {...f,props,calls}
+}
+test('name-only shop search reuses the parking district; explicit result selection adds once without dispatch',async t=>{
+ const f=nameSearchSetup(t,async path=>path.endsWith('/places')?{records:[manualChoice]}:path.endsWith('/manual')?manualResult():{}),s=f.context
+ s.openManual();assert.equal(f.calls.length,0);s.manualName.value='久阳电单车维修';await Vue.nextTick();await s.findManual()
+ assert.deepEqual(f.calls[0].body,{districtId:7,keywords:'久阳电单车维修',page:1});assert.equal(f.calls.length,1)
+ await s.chooseManual(s.manualChoices.value[0]);assert.deepEqual(f.calls.map(c=>c.path),['/maps/locations/places','/maps/locations/synthetic-place/confirm','/maps/public-workshops/manual'])
+ assert.equal(f.calls[2].body.parkingToken,'synthetic-parking');assert.equal(f.calls[2].body.name,'久阳电单车维修');assert.equal(s.manualAdded.value[0],manualChoice.token)
+ await s.chooseManual(s.manualChoices.value[0]);assert.equal(f.calls.length,3);assert.equal(f.calls.some(c=>/dispatch|temporary-shop/.test(c.path)),false)
+})
+test('changing the parking context discards an old name search without losing the typed name',async t=>{
+ let finish;const f=nameSearchSetup(t,()=>new Promise(resolve=>{finish=resolve})),s=f.context
+ s.manualName.value='合成维修门店';await Vue.nextTick();const pending=s.findManual();f.props.parkingDistrictId=8;await Vue.nextTick();finish({records:[manualChoice]});await pending
+ assert.deepEqual(s.manualChoices.value,[]);assert.equal(s.manualName.value,'合成维修门店');assert.equal(s.manualSearched.value,false)
+})
+test('a parking change during location confirmation prevents adding the old result to the new context',async t=>{
+ let finish;const f=nameSearchSetup(t,async path=>path.endsWith('/places')?{records:[manualChoice]}:new Promise(resolve=>{finish=resolve})),s=f.context
+ s.manualName.value='合成维修门店';await Vue.nextTick();await s.findManual();const pending=s.chooseManual(s.manualChoices.value[0]);f.props.locationToken='new-parking';await Vue.nextTick();finish({});await pending
+ assert.equal(f.calls.some(c=>c.path.endsWith('/manual')),false);assert.deepEqual(s.manualAdded.value,[])
+})
+test('an uncertain candidate add retries the same idempotent operation and keeps invalid locations blocked',async t=>{
+ let fail=true;const f=nameSearchSetup(t,async path=>{if(path.endsWith('/places'))return {records:[manualChoice,{...manualChoice,token:'bad',candidate:{...manualChoice.candidate,mock:true}}]};if(path.endsWith('/manual')){if(fail)throw Error('synthetic uncertain response');return manualResult()}return {}}),s=f.context
+ s.manualName.value='合成维修门店';await Vue.nextTick();await s.findManual();await s.chooseManual(s.manualChoices.value[1]);assert.equal(f.calls.length,1)
+ await s.chooseManual(s.manualChoices.value[0]);assert.equal(s.manualAdded.value.length,0);fail=false;await s.chooseManual(s.manualChoices.value[0])
+ const attempts=f.calls.filter(c=>c.path.endsWith('/manual'));assert.equal(attempts.length,2);assert.equal(attempts[0].config.headers['Idempotency-Key'],attempts[1].config.headers['Idempotency-Key']);assert.equal(s.manualAdded.value.length,1)
+})

@@ -120,7 +120,7 @@ onMounted(async()=>{await loadBudget();await regions('city');if(props.caseId)try
    <p v-if="confirmed" class="confirmed-note" role="status">位置已确认；修改地址后需重新核对。仅在本次确认有效期内使用。</p>
   </article>
   <p v-if="error" class="dispatch-error" role="alert">{{ error }}</p>
-  <PublicWorkshopPanel v-if="!previewOnly" :case-id="props.caseId" :location-token="confirmed?.token" :parking-ready="props.parkingSaved" :inspected-id="publicInspectedId" @choose="emit('choose',$event)" @markers="publicMarkers=$event" @focus="publicFocus=$event" @budget="loadBudget"/>
+  <PublicWorkshopPanel v-if="!previewOnly" :case-id="props.caseId" :location-token="confirmed?.token" :parking-ready="props.parkingSaved" :parking-district-id="Number(district)" :inspected-id="publicInspectedId" @choose="emit('choose',$event)" @markers="publicMarkers=$event" @focus="publicFocus=$event" @budget="loadBudget"/>
   <button v-if="!previewOnly" type="button" @click="showLegacyRecommendations=!showLegacyRecommendations">{{ showLegacyRecommendations?'收起原合作网点推荐':'原合作网点推荐（保留既有流程）' }}</button>
   <article v-if="previewOnly||showLegacyRecommendations" class="dispatch-card candidates-card">
    <header class="dispatch-card-header"><div><span class="step-label">02 · 选择网点</span><h3>智能分拨候选</h3></div><button type="button" class="primary-action" :disabled="!drivingAvailable||busy||!confirmed||!props.caseId" @click="query(Boolean(recommendation))">{{ busy?'处理中…':recommendation?'重新查询网点':'查询推荐网点' }}</button></header>
