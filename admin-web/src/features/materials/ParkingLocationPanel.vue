@@ -110,14 +110,13 @@ onMounted(async()=>{await loadBudget();await regions('city');if(props.caseId)try
   <label class="detail-field">输入地址<input v-model="detail" :maxlength="searchMaximum" aria-label="车辆停放详细地址" placeholder="输入地址"></label>
   <button class="locate-button" type="button" :disabled="busy||!searchAvailable||!district||detail.trim().length<4||detail.trim().length>searchMaximum" @click="resolve">{{ busy?'搜索中…':'搜索位置' }}</button>
  </fieldset>
- <div class="locate-actions"><span class="action-hint">搜索后，请核对候选位置再确认</span><button v-if="districts.length<districtTotal" class="text-button" type="button" :disabled="busy" @click="regions('district')">加载更多区县</button></div>
-   <p v-if="!previewOnly" class="section-hint">仅搜索所选广东区县，每页最多10个候选。请核对实际停车位置和道路入口；候选不代表合作网点，查看候选不会额外搜索，确认后才使用该位置。</p>
+ <div v-if="districts.length<districtTotal" class="locate-actions"><button class="text-button" type="button" :disabled="busy" @click="regions('district')">加载更多区县</button></div>
    <ul v-if="!busy&&resolveReasons.length" class="map-prerequisites" aria-label="地址解析尚缺条件"><li v-for="reason in resolveReasons" :key="reason">{{ reason }}</li></ul>
    <p v-if="!busy&&cities.length===0" class="inline-warning">暂无启用的广东城市资料，请联系管理员维护。</p>
    <ul v-if="candidates.length&&!confirmed" class="location-candidates" aria-label="待核对的地址候选"><li v-for="item in candidates" :key="item.token"><div><strong>{{ item.address }}</strong><small>{{ item.city }} / {{ item.district }} · {{ item.level }}</small></div><button type="button" :disabled="busy" @click="previewCandidate(item)">{{ candidatePreview?.token===item.token?'正在地图查看':'在地图上查看' }}</button><button v-if="item.status==='REQUIRES_CONFIRMATION'" :data-location-token="item.token" type="button" class="primary-action" :disabled="busy" @click="confirm(item)">{{ item.mock?'确认模拟停放位置':'确认停车位置' }}</button><span v-else class="inline-warning">{{ item.status==='REGION_MISMATCH'?'城市或区县不符，不能使用':'定位不够准确，请补充地址' }}</span></li></ul>
    <p v-if="!previewOnly&&searchAttempted&&!candidates.length" role="status" class="inline-warning">本页未找到位置；未自动扩大范围或改用其他接口。请补充地址或在地图上选点。</p>
    <div v-if="!previewOnly&&searchAttempted&&!confirmed" class="candidate-toolbar"><span>地址候选第{{ placePage }}页；翻页将请求新的地点搜索结果。</span><button type="button" :disabled="busy||placePage<=1||!placeAvailable" @click="searchPlaces(placePage-1)">上一页地址</button><button type="button" :disabled="busy||!placeHasMore||!placeAvailable" @click="searchPlaces(placePage+1)">下一页地址</button></div>
-   <p v-if="confirmed" class="confirmed-note" role="status">位置已确认；修改地址后需重新核对。仅在本次确认有效期内使用。</p>
+   <p v-if="confirmed" class="confirmed-note" role="status">位置已确认</p>
   </article>
   <p v-if="error" class="dispatch-error" role="alert">{{ error }}</p>
   <PublicWorkshopPanel v-if="!previewOnly" :case-id="props.caseId" :location-token="confirmed?.token" :parking-ready="props.parkingSaved" :parking-district-id="Number(district)" :inspected-id="publicInspectedId" @choose="emit('choose',$event)" @markers="publicMarkers=$event" @focus="publicFocus=$event" @budget="loadBudget"/>

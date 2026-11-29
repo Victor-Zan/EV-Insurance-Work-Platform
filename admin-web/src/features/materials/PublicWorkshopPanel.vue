@@ -37,7 +37,7 @@ async function action(run:()=>Promise<Result>,calculate=false){
    const sorted=(await httpClient.post('/maps/public-workshops/routes',body,{timeout:75000,headers:{'Idempotency-Key':key('routes',body)}})).data.data as Result
    if(current!==generation)return;accept(sorted)
    const successful=sorted.rows.filter(validDistance).length
-   routeSummary.value=successful===sorted.rows.length?`本页${successful}家候选道路距离已计算，按道路距离升序排列。`:`本页${successful}/${sorted.rows.length}家路线成功；失败或未完成项距离留空并列在后方，不代表完整道路距离排序通过。`
+   routeSummary.value=`已计算 ${successful}/${sorted.rows.length} 家门店的道路距离`
   }
  }catch(e){if(current===generation)error.value=e instanceof Error?e.message:'操作失败，未自动重试；输入保留'}finally{phase.value=undefined;busy.value=false;await refresh();emit('budget')}
 }
@@ -82,16 +82,13 @@ onUnmounted(()=>{clearInterval(clock);generation++})
 <template>
  <article class="public-workshops" :aria-busy="busy">
   <header><div><span>02 · 选择维修门店</span><h3>智能分拨候选</h3></div><button type="button" :disabled="busy||!ready||!canSearch" @click="search(1,true)">{{ phase==='search'?'正在查询维修门店…':phase==='routes'?'正在计算道路距离…':result?'重新查询并排序':'查询附近维修门店' }}</button></header>
-  <p>两轮电动自行车维修 · 停车点周边10公里 · 单次最多20家公开结果，不限是否合作。地图资料不能证明实际维修能力。</p>
   <p v-if="!ready" class="warning">{{ !settings?.enabled?'此功能未启用，请使用原人工派单。':'请先确认并保存上方车辆停车位置。' }}</p>
-  <p v-if="providerManaged">使用高德服务，本机不设累计调用次数上限；高德实际配额、权限及限流以接口返回为准。查询后自动计算本页最多20家候选的道路距离，不自动重试、扩圈或派单。</p><p v-else>受控测试模式：搜索剩余 {{ searchRemaining }} 次，路线剩余 {{ routesRemaining }} 次；每次查询后自动计算本页候选道路距离，仍受原授权额度限制。</p><p v-if="phase" role="status">{{ phase==='search'?'正在查询本页维修门店…':'门店已找到，正在自动计算道路距离并排序，请等待本批结果…' }}</p><p v-if="routeSummary" role="status">{{ routeSummary }} 道路结果有效2分钟，过期状态以各行提示为准。</p>
+  <p v-if="phase" role="status">{{ phase==='search'?'正在查询门店…':'正在计算道路距离…' }}</p><p v-if="routeSummary&&!expired" role="status">{{ routeSummary }}</p>
   <p v-if="error" class="error" role="alert">{{ error }}</p>
-  <p v-if="result">{{ result.scope }}；本页排除 {{ result.excluded }} 个无关/汽车专修/纯销售结果。</p>
-  <p v-if="expired" class="warning">候选或停车会话已过期；不会自动查询或补次数。</p>
+  <p v-if="expired" class="warning">结果已过期，请重新查询。</p>
   <div v-if="result&&!rows.length" role="status">本页没有保留的两轮车维修候选。可明确查询下一页或手动补充，系统不会自动扩大范围。</div>
   <div v-if="rows.length" class="scroll"><table><thead><tr><th>维修门店／地址</th><th>驾车道路距离</th><th>操作</th></tr></thead><tbody><tr v-for="(row,index) in rows" :key="row.id" :class="{selected:selected?.id===row.id}"><td><strong>{{ index+1 }}. {{ row.name }}</strong><p>{{ row.address }}</p><small>{{ row.classification }} · {{ row.source==='MANUAL'?'人工补充':'高德公开资料；合作状态未核实' }}</small><small>{{ row.reason }}</small></td><td>{{ validDistance(row)?((row.metres??0)/1000).toFixed(2)+' km':phase==='routes'?'计算中…':'未知' }}<small>{{ validDistance(row)&&row.seconds!=null?'约'+Math.ceil(row.seconds/60)+'分钟':'' }}</small><small>{{ phase==='routes'?'等待本批道路计算结果':status(row) }}<template v-if="row.calculatedAt"> · {{ new Date(row.calculatedAt).toLocaleTimeString() }}</template></small></td><td><button type="button" :disabled="busy||expired" @click="inspect(row)">地图查看</button><button type="button" :disabled="busy||expired" @click="select(row)">选择并核实</button></td></tr></tbody></table></div>
-  <div v-if="rows.length" class="tools"><small>车辆→门店 · 高德驾车策略32 · 按道路距离升序、同距离稳定排序；不是理论最短路或骑行距离。未知距离在后，只有已成功计算的集合可以比较；道路结果有效2分钟。</small></div>
-  <div v-if="result" class="tools"><button type="button" :disabled="busy||expired||result.page<=1||!canSearch" @click="search(result.page-1)">上一页门店</button><span>第{{ result.page }}页，翻页将查询并自动计算该页候选路线；不会与其他页合称完整最近排序。</span><button type="button" :disabled="busy||expired||!result.hasMore||!canSearch" @click="search(result.page+1)">下一页门店</button></div>
+  <div v-if="result" class="tools"><button type="button" :disabled="busy||expired||result.page<=1||!canSearch" @click="search(result.page-1)">上一页门店</button><span>第{{ result.page }}页</span><button type="button" :disabled="busy||expired||!result.hasMore||!canSearch" @click="search(result.page+1)">下一页门店</button></div>
   <button type="button" :disabled="busy||!ready" @click="openManual">{{ manual?'收起手动输入':'手动输入网点' }}</button>
   <fieldset v-if="manual" :disabled="busy||!ready">
    <legend>按名称补充门店</legend>
