@@ -103,6 +103,28 @@ class MapRecommendationPostgresIT {
         postJson(automaticPath(id)+"/dispatch",cs,body,key,200);assertThat(db.queryForObject("select count(*) from work_order_assignment where work_order_id=?",Long.class,caseId)).isEqualTo(1);
         assertThat(routes.get()).isEqualTo(3);flyway.validate();
     }
+    @Test void ambiguousLandmarkExposesSearchDistrictAndExplicitPointUsesExistingVerification()throws Exception{
+        var before=db.queryForMap("select version,accident_region_id,parking_address from work_order where id=?",caseId);
+        doAnswer(inv->{var a=(MapProvider.Address)inv.getArgument(0);return List.of(
+            new MapProvider.AddressCandidate("同名异区大厦",new MapProvider.Point(23.2,113.2),"广东省",a.city(),"越秀区","440104","兴趣点","REGION_MISMATCH",false),
+            new MapProvider.AddressCandidate("区县中心",new MapProvider.Point(23.3,113.3),"广东省",a.city(),a.district(),a.districtAdcode(),"区县","NEEDS_DETAIL",false));
+        }).when(provider).resolve(any());
+        var failed=automatic(Map.of("requestKey",UUID.randomUUID()));
+        assertThat(failed.path("status").asString()).isEqualTo("NEEDS_REVIEW");
+        assertThat(failed.path("parkingRegionId").asLong()).isEqualTo(district);
+        assertThat(failed.hasNonNull("location")).isFalse();assertThat(routes.get()).isZero();
+        verify(provider,never()).places(any(),anyInt());
+        var point=new MapProvider.Point(23,113);
+        when(provider.locate(point)).thenReturn(new MapProvider.AddressCandidate("人工选定地标入口",point,"广东省","广州市","天河区","440106","REVERSE","REQUIRES_CONFIRMATION",false));
+        var result=automatic(Map.of("requestKey",UUID.randomUUID(),"retry",true,"point",Map.of("latitude",23,"longitude",113)));
+        assertThat(result.path("status").asString()).isEqualTo("READY");
+        assertThat(result.path("location").path("address").asString()).isEqualTo("人工选定地标入口");
+        verify(provider,times(1)).resolve(any());verify(provider,times(1)).locate(point);assertThat(routes.get()).isEqualTo(3);
+        assertThat(db.queryForMap("select version,accident_region_id,parking_address from work_order where id=?",caseId)).isEqualTo(before);
+        when(provider.locate(point)).thenReturn(new MapProvider.AddressCandidate("异区地标",point,"广东省","广州市","越秀区","440104","REVERSE","REQUIRES_CONFIRMATION",false));
+        assertThat(automatic(Map.of("requestKey",UUID.randomUUID(),"retry",true,"point",Map.of("latitude",23,"longitude",113))).path("status").asString()).isEqualTo("NEEDS_REVIEW");
+        assertThat(routes.get()).isEqualTo(3);
+    }
     @Test void automaticImpreciseAddressAndSupplierFailureNeverRepeatUntilExplicitRetry()throws Exception{
         doAnswer(inv->{var a=(MapProvider.Address)inv.getArgument(0);return List.of(new MapProvider.AddressCandidate("区县级合成位置",new MapProvider.Point(23,113),"广东省",a.city(),a.district(),a.districtAdcode(),"区县","NEEDS_DETAIL",false));}).when(provider).resolve(any());
         var input=Map.<String,Object>of("requestKey",UUID.randomUUID());var result=automatic(input);assertThat(result.path("status").asString()).isEqualTo("NEEDS_REVIEW");assertThat(result.hasNonNull("selectedShopId")).isFalse();assertThat(routes.get()).isZero();

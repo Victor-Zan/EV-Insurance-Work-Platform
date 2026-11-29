@@ -8,6 +8,8 @@ import * as Vue from 'vue'
 const settle=async()=>{await Vue.nextTick();await new Promise(resolve=>setImmediate(resolve));await Vue.nextTick()}
 const row=(id,metres)=>({shopId:id,name:`合成测试网点${id}`,address:`合成地址${id}号`,status:'READY',metres,seconds:60})
 const ready=()=>({id:'synthetic-plan',status:'READY',message:'合成比较完成',source:'ACCIDENT',inputAddress:'广州市天河区测试入口10号',expiresAt:new Date(Date.now()+120000).toISOString(),location:{address:'合成准确入口',point:{latitude:23,longitude:113}},selectedShopId:1,recommendation:{queryId:'synthetic-query',complete:true,shops:{page:1,size:20,total:2,records:[row(1,1000),row(2,2000)]}}})
+const ambiguous=()=>({...ready(),status:'NEEDS_REVIEW',message:'地址有多个可能位置',parkingRegionId:3,location:null,recommendation:null,selectedShopId:null})
+const landmark=(token='synthetic-place',status='REQUIRES_CONFIRMATION')=>({token,candidate:{address:'广东省深圳市福田区益田路5033号 · 平安金融中心',point:{latitude:22.533074,longitude:114.055674},status,mock:false}})
 function mount(t,post,options={}){
  const calls=[],events=[],storage=options.storage??new Map()
  Object.defineProperty(globalThis,'sessionStorage',{value:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},configurable:true})
@@ -27,6 +29,35 @@ function mount(t,post,options={}){
  const app=renderer.createApp(component,{...props,onChanged:value=>events.push(['changed',value])});app.mount({});t.after(()=>app.unmount())
  return {state:app._instance.setupState,calls,events,storage}
 }
+test('ambiguous landmark waits for explicit paged search and chosen point verification without dispatching',async t=>{
+ const f=mount(t,async(path,body)=>path==='/maps/locations/places'?{page:body.page,hasMore:body.page===1,records:[landmark()]}:body.point?ready():ambiguous(),{order:{accidentAddress:'福田区平安大厦'}})
+ await settle();assert.equal(f.calls.length,1);assert.equal(f.state.canDispatch,false)
+ await f.state.searchPlaces();assert.deepEqual(f.calls.at(-1)[2],{districtId:3,keywords:'福田区平安大厦',page:1})
+ assert.equal(f.state.point,undefined);assert.equal(f.state.selected,undefined)
+ await f.state.searchPlaces(2);assert.equal(f.state.places.page,2)
+ await f.state.choosePlace(f.state.places.records[0])
+ assert.deepEqual(f.calls.at(-1)[2].point,landmark().candidate.point);assert.equal(f.calls.at(-1)[2].retry,true)
+ assert.equal(f.state.address,'福田区平安大厦');assert.equal(f.calls.at(-1)[2].corrected,false)
+ assert.equal(f.calls.some(c=>c[1].endsWith('/dispatch')),false);assert.deepEqual(f.events,[])
+})
+
+test('foreign, mock, expired and stale landmark candidates cannot start point verification',async t=>{
+ const entries=[landmark(),landmark('foreign','REGION_MISMATCH'),{...landmark('mock'),candidate:{...landmark().candidate,mock:true}}]
+ const f=mount(t,async(path)=>path==='/maps/locations/places'?{page:1,hasMore:false,records:entries}:ambiguous());await settle();await f.state.searchPlaces()
+ await f.state.choosePlace(entries[1]);await f.state.choosePlace(entries[2]);assert.equal(f.calls.length,2)
+ f.state.plan={...ambiguous(),expiresAt:new Date(Date.now()-1000).toISOString()};f.state.now=Date.now();await f.state.choosePlace(entries[0]);assert.equal(f.calls.length,2)
+ f.state.changeAddress('福田区新的测试地址');await f.state.choosePlace(entries[0]);assert.equal(f.calls.length,2);assert.equal(f.state.places,undefined)
+})
+
+test('changed input discards late place search and failed searches retain input without retry',async t=>{
+ let finish;const f=mount(t,async(path)=>path==='/maps/locations/places'?new Promise(resolve=>{finish=resolve}):ambiguous());await settle()
+ const search=f.state.searchPlaces();await f.state.searchPlaces();assert.equal(f.calls.length,2)
+ f.state.changeAddress('福田区新的测试地址');finish({page:1,hasMore:false,records:[landmark()]});await search
+ assert.equal(f.state.places,undefined);assert.equal(f.state.address,'福田区新的测试地址');assert.equal(f.state.placeBusy,false)
+ const failed=mount(t,async(path)=>{if(path==='/maps/locations/places')throw Error('地图请求过于频繁');return ambiguous()});await settle();await failed.state.searchPlaces()
+ assert.equal(failed.calls.length,2);assert.match(failed.state.placeError,/过于频繁/);assert.equal(failed.state.address,'广州市天河区测试入口10号');assert.equal(failed.state.placeBusy,false)
+})
+
 test('accepted address starts once; enter followed by blur and repeated same input do not repeat geocoding',async t=>{
  const f=mount(t,async()=>ready());await settle();await f.state.prepare();await f.state.prepare()
  assert.equal(f.calls.length,1);assert.equal(f.calls[0][2].corrected,false);assert.equal(f.state.selected,1);assert.equal(f.state.canDispatch,true)

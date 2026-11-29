@@ -132,3 +132,7 @@ GET /maps/locations/budget增加operations（operation/total/used/reserved/remai
 正式页改为上方位置卡、下方智能分拨候选卡；服务状态和技术预算默认折叠，缺项/错误仍在主区提示。沿用结构化地址确认、两步用量确认、原资格及人工派单服务，不增加真实外呼。当前无JS底图，示意图不接受真实选点；不能据此宣称接入交互高德地图。
 
 开发入口`/dispatch-preview.html`用同一套展示/控制组件演示本地选点、候选单选及标记联动；强制本地adapter无网络回退、无正式业务提交，生产构建不输出该HTML。详细使用和限制见DISPATCH_UI_PREVIEW.md。下一步真实地图选点需另行核实JS API、安全代理及对应授权，本轮不配置或消耗。
+
+## 2026-11-29 自动派单地标候选
+
+自动派单 Result 增加可空的 parkingRegionId，表示服务端已核验的接车区县；区域未确定、已过期或服务重启后为空。前端在 NEEDS_REVIEW 且无 location 时允许明确调用原 POST /maps/locations/places（districtId、keywords、page），一页10条，不自动搜索或翻页。选择候选后以 point 和 retry=true 调用原自动派单接口，沿既有逆地理核验验证行政区与有效坐标，再计算道路推荐；不直接把 POI 标为已确认位置或写入工单。原有权限、调用预算、幂等、过期及最终派单校验不变。

@@ -3069,3 +3069,13 @@ API用providerManaged=true和remaining=null表达本地不设累计上限、供�
 ## 2026-11-29 统一登录页移除重复移动端入口
 用户要求移除登录按钮下方“车主 / 维修网点登录入口”。仅删除该静态链接，保留既有 /auth/sign-in 按服务端角色交接到管理端或移动端的流程。验收为管理端 lint、类型检查、现有测试与构建通过，并只更新云端静态资源，不更换后端或数据库。用户本次要求涵盖网站修改与上线，按一个交付阶段完成。
 管理端 lint、TypeScript 类型检查、309项现有测试及生产构建通过；仅删除一行模板，未修改登录交接、角色授权或移动端代码。云端静态补丁采用原入口备份、保留旧哈希资源和失败自动恢复。
+
+## 2026-11-29 派单地标歧义修复（完成）
+
+- 已执行 git fetch origin --prune。线上 build-info.json 返回主体提交 a1a278ec7ea28a45a15370f28fd3a369cc17ec01、前端补丁 962b94b95e7530fe155cbd0b3586d08a0200bff1；核对二者差异只有登录页入口删除及进度记录，从 962b94b 创建 codex/fix-dispatch-address-location，工作树位于 .worktrees/fix-dispatch-address-location。原工作目录的资金、报价、登录等未提交修改保留。
+- 用户反馈“接车位置尚未就绪：地址有多个可能位置”。通过现有本机高德配置对用户指定公开地标做3次只读核对：旧重复区名前缀与规范地址各1次地理编码，两者均返回罗湖区“平安大厦”及福田区中心；1次福田区地点搜索返回“平安金融中心”“平安财险大厦”等候选。重复拼接确为缺陷，但并非本次歧义的唯一原因；不能直接取第一项或区县中心。线上SSH只读诊断因现有认证不可用未读取日志，未修改线上服务或工单。
+- 先更新 REQUIREMENTS。自动派单返回已核验接车区县 parkingRegionId（同步 OpenAPI 字段描述和 AMAP_INTEGRATION），定位未就绪时提供显式地标搜索及分页。工作人员选定具体候选后，复用原坐标逆地理核验、道路推荐及最终派单流程；跨区、Mock、旧输入、过期结果不可直接采用。原输入、行政区核验、权限、版本、预算和最终写入门禁保留。修复重复添加省市区；请求错误提示移至主流程可见处。
+- 管理端 npm.cmd run lint、npm.cmd run typecheck、npm.cmd test（312项，零失败/跳过）、npm.cmd run build 均通过。新增3项行为回归覆盖显式搜索、分页、人工选择、跨区/Mock/过期拒绝、旧响应隔离和失败不重试；新增用例先在旧页面失败，再于修复后通过。截图检查后调整跨区候选文案，最终组件 lint、14项自动派单测试及生产构建复验通过。保留既有大包提示。
+- 浏览器隔离验收通过：1366×900 和 390×844 候选列表显示正常，无横向溢出；跨区候选禁用，选择触发坐标核验，原地址保留且不自动派单。所有接口为隔离响应，拦截外网；不以此声称真实底图及生产端到端通过。日志与截图在本工作树 tmp/browser-check.log、tmp/landmark-desktop.png、tmp/landmark-mobile.png；临时5279预览服务已停止。
+- 后端 Java 21 执行 mvnw.cmd -o -B -ntp -Dspring.test.context.cache.maxSize=1（Mockito javaagent）-Dit.test=MapRecommendationPostgresIT,MapMigrationPostgresIT clean verify -Ppostgres-it 通过：163项单元、37项集成测试，零失败/错误/跳过，Flyway验证48项迁移至V42及Maven构建成功。覆盖地标歧义不误定位、返回服务端区县、人工选点后逆地理核验、跨区拒绝、推荐不提前写工单、既有角色/数据范围/版本/幂等及审计门禁。全部使用 ev_insurance_test 随机独立schema与专用测试bucket，测试供应商为Mock；未触碰业务库。日志 tmp/backend-verify.log，复现脚本 tmp/verify-backend.ps1。初次沙箱测试无法建立回环连接；放行后旧编译产物复现重复区名断言失败，最终从源码 clean verify 排除旧产物影响。
+- 本轮无H5、数据库结构或基础设施修改，未重跑H5及Docker Compose；没有推送或部署。完成本阶段后停止，不进入上线阶段。

@@ -53,6 +53,15 @@ class AmapMapProviderTest {
         assertThat(decoded).contains("city=440100","address=广东省广州市天河区合成测试街道10号");
         assertThatThrownBy(()->p.search("广州")).hasMessageContaining("广东城市");assertThat(calls.get()).isEqualTo(1);
     }
+    @Test void structuredAddressDoesNotRepeatSubmittedAdministrativePrefix(){
+        var p=provider();
+        for(String detail:List.of("平安大厦","福田区平安大厦","深圳市福田区平安大厦","广东省深圳市福田区平安大厦")){
+            p.resolve(new MapProvider.Address("深圳市","440300","福田区","440304",detail));
+            assertThat(java.net.URLDecoder.decode(query.get(),StandardCharsets.UTF_8))
+                .contains("address=广东省深圳市福田区平安大厦").doesNotContain("福田区福田区","福田区深圳市","福田区广东省");
+        }
+        assertThat(calls.get()).isEqualTo(4);
+    }
     @Test void sameNamedForeignProvinceAndCityDistrictConflictsCannotBeAccepted(){
         var p=provider();
         for(var input:List.of(geo("湖南省","广州市","天河区","430106","门牌号"),geo("广东省","深圳市","天河区","440106","门牌号"),geo("广东省","广州市","越秀区","440104","门牌号"))){body.set(input);assertThat(p.resolve(address).getFirst().status()).isEqualTo("REGION_MISMATCH");}
