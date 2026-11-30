@@ -83,4 +83,22 @@ class WorkshopDirectoryDistanceServiceTest {
         assertThatThrownBy(()->service.read(caseId,next.queryId(),"",1,20)).isInstanceOf(ApiException.class);
         verifyNoInteractions(provider);
     }
+
+    @Test void aNewPickupCancelsTheOldBatchBeforeItsNextProviderCallAndReturnsWithoutWaiting()throws Exception{
+        var entered=new java.util.concurrent.CountDownLatch(1);var release=new java.util.concurrent.CountDownLatch(1);
+        var moved=new MapProvider.Point(22.8,114.4);
+        doAnswer(inv->{var from=(MapProvider.Point)inv.getArgument(0);if(from.equals(origin)){entered.countDown();if(!release.await(5,java.util.concurrent.TimeUnit.SECONDS))throw new IllegalStateException("Synthetic route gate expired");}return new MapProvider.DrivingRoute(from.equals(origin)?9000:600,30L,32,0,false);}).when(provider).driving(any(),any(),eq(32));
+        var first=service.start(caseId,planId);var pending=java.util.concurrent.CompletableFuture.supplyAsync(()->service.advance(caseId,first.queryId(),0,false,"",1,20));
+        try{
+            assertThat(entered.await(5,java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(1),()->assertThat(service.read(caseId,first.queryId(),"",1,20).processed()).isZero());
+            when(automatic.directoryContext(eq(caseId),any())).thenReturn(new AutomaticDispatchService.DirectoryContext(1,3,3,new MapProvider.AddressCandidate("新合成接车地点",moved,"广东省","深圳市","福田区","440304","门牌号","REQUIRES_CONFIRMATION",false),null,false));
+            var next=Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(1),()->service.start(caseId,UUID.randomUUID()));
+            assertThat(next.pickupAddress()).isEqualTo("新合成接车地点");assertThat(next.processed()).isZero();assertThat(next.shops().records()).allMatch(row->row.metres()==null);
+            release.countDown();assertThatThrownBy(()->pending.get(3,java.util.concurrent.TimeUnit.SECONDS)).hasRootCauseInstanceOf(ApiException.class);
+            verify(provider,times(1)).resolve(any());verify(provider,times(1)).driving(eq(origin),any(),eq(32));
+            var updated=service.advance(caseId,next.queryId(),0,false,"",1,20);assertThat(updated.processed()).isEqualTo(1);assertThat(updated.total()).isEqualTo(31);
+            assertThat(updated.shops().records().getFirst().metres()).isEqualTo(600);verify(provider,times(1)).resolve(any());verify(provider,times(1)).driving(eq(moved),any(),eq(32));
+        }finally{release.countDown();}
+    }
 }

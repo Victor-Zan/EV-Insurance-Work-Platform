@@ -60,7 +60,7 @@ function stripRegionPrefix(){
  address.value=street.replace(/^[·/\s]+/,'')
 }
 function changeCity(value:string){stripRegionPrefix();city.value=value;districtId.value=undefined;point.value=undefined;editing.value=true;invalidate()}
-function changeDistrict(value:string){stripRegionPrefix();districtId.value=value?Number(value):undefined;point.value=undefined;editing.value=true;invalidate()}
+function changeDistrict(value:string){stripRegionPrefix();districtId.value=value?Number(value):undefined;point.value=undefined;editing.value=true;invalidate();queuePickup()}
 const busy=ref(false),submitting=ref(false),editing=ref(false),error=ref(''),now=ref(Date.now()),requestKey=ref<string>(crypto.randomUUID())
 const catalog=ref<{page:number;size:number;total:number;records:Shop[]}>({page:1,size:20,total:0,records:[]})
 const visibleShops=computed(()=>plan.value?.recommendation?.shops??catalog.value)
@@ -83,7 +83,7 @@ async function choosePlace(choice:PlaceChoice){
  pickPoint(choice.candidate.point);await prepare(true)
 }
 const canDispatch=computed(()=>!busy.value&&!submitting.value&&!expired.value&&Boolean(plan.value?.location)&&Boolean(selected.value)&&selectedShop.value?.status==='READY'&&selectedShop.value.metres!=null&&Boolean(plan.value&&['READY','PARTIAL','APPROXIMATE'].includes(plan.value.status)))
-let generation=0,lastSubmitted='',restoredPlanId:string|undefined,disposed=false,pollTimer:ReturnType<typeof setTimeout>|undefined,clockTimer:ReturnType<typeof setInterval>|undefined
+let generation=0,lastSubmitted='',restoredPlanId:string|undefined,disposed=false,pollTimer:ReturnType<typeof setTimeout>|undefined,clockTimer:ReturnType<typeof setInterval>|undefined,pickupTimer:ReturnType<typeof setTimeout>|undefined
 function persist(){
  const draft:Draft={address:address.value,corrected:corrected.value,city:city.value,districtId:districtId.value,point:point.value,selected:selected.value,planId:plan.value?.id,requestKey:requestKey.value,expires:Date.now()+600000}
  try{sessionStorage.setItem(storageKey.value,JSON.stringify(draft))}catch{/* Server deduplication remains authoritative when browser storage is unavailable. */}
@@ -91,9 +91,14 @@ function persist(){
 function restore(){
   try{const value=JSON.parse(sessionStorage.getItem(storageKey.value)??'null') as Draft|null;if(value&&value.expires>Date.now()){address.value=value.address;corrected.value=true;city.value=value.city??'';districtId.value=value.city!==undefined?value.districtId:(value.address.trim()===initialAddress().trim()?initialDistrict():undefined);point.value=value.point;selected.value=value.corrected?value.selected:undefined;restoredPlanId=value.corrected?value.planId:undefined;requestKey.value=value.corrected?value.requestKey:crypto.randomUUID()}}catch{/* Ignore an unavailable or malformed local draft. */}
 }
-function invalidate(){generation++;clearPlaces();clearTimeout(pollTimer);busy.value=false;lastSubmitted='';restoredPlanId=undefined;plan.value=undefined;selected.value=undefined;selectedShop.value=undefined;error.value='';persist()}
-function changeAddress(value:string){editing.value=true;corrected.value=true;address.value=value;inferRegion();point.value=undefined;invalidate()}
-function pickPoint(value:Point){corrected.value=true;point.value=value;invalidate()}
+function invalidate(){clearTimeout(pickupTimer);generation++;clearPlaces();clearTimeout(pollTimer);busy.value=false;lastSubmitted='';restoredPlanId=undefined;plan.value=undefined;selected.value=undefined;selectedShop.value=undefined;error.value='';persist()}
+function changeAddress(value:string){editing.value=true;corrected.value=true;address.value=value;inferRegion();point.value=undefined;invalidate();queuePickup()}
+function pickPoint(value:Point){editing.value=true;corrected.value=true;point.value=value;invalidate();queuePickup()}
+function queuePickup(){
+ clearTimeout(pickupTimer)
+ if(submitting.value||address.value.trim().length<4||city.value&&!districtId.value)return
+ pickupTimer=setTimeout(()=>void prepare(true),900)
+}
 function choose(shop:Shop){if(busy.value||expired.value||shop.status!=='READY'||shop.metres==null)return;selected.value=shop.shopId;selectedShop.value=shop;persist()}
 async function apply(value:Plan,requestGeneration:number){
  if(disposed||requestGeneration!==generation)return
@@ -122,6 +127,7 @@ async function poll(id:string,requestGeneration:number){
  finally{if(requestGeneration===generation&&plan.value?.status!=='RUNNING')busy.value=false}
 }
 async function prepare(retry=false){
+ clearTimeout(pickupTimer)
  if(submitting.value||address.value.trim().length<4)return
  if(city.value&&!districtId.value){error.value='请选择接车区县';return}
  const identity=JSON.stringify([props.order.version,address.value.trim(),corrected.value,districtId.value,point.value])
@@ -158,9 +164,9 @@ async function dispatch(confirmPossibleDuplicate=false,duplicateReason:string|nu
   }else error.value=e instanceof Error?e.message:'派单结果未确认，请刷新案件核对后重试'
  }finally{submitting.value=false}
 }
-watch(()=>props.order.version,()=>{generation++;clearPlaces();clearTimeout(pollTimer);plan.value=undefined;selected.value=undefined;selectedShop.value=undefined;lastSubmitted='';requestKey.value=crypto.randomUUID();if(!editing.value){address.value=initialAddress();districtId.value=initialDistrict();city.value=regions.value.find(row=>row.id===districtId.value)?.city??''}restore();if(!editing.value&&address.value.trim().length>=4)void prepare()})
-onMounted(async()=>{restore();void loadCatalog();editing.value=!address.value;clockTimer=setInterval(()=>{now.value=Date.now()},1000);await loadRegions();if(!disposed&&!editing.value&&address.value.trim().length>=4)void prepare()})
-onUnmounted(()=>{disposed=true;generation++;clearTimeout(pollTimer);clearInterval(clockTimer)})
+watch(()=>props.order.version,()=>{clearTimeout(pickupTimer);generation++;clearPlaces();clearTimeout(pollTimer);plan.value=undefined;selected.value=undefined;selectedShop.value=undefined;lastSubmitted='';requestKey.value=crypto.randomUUID();if(!editing.value){address.value=initialAddress();districtId.value=initialDistrict();city.value=regions.value.find(row=>row.id===districtId.value)?.city??''}restore();if(!editing.value&&address.value.trim().length>=4)void prepare()})
+onMounted(async()=>{restore();void loadCatalog();editing.value=!address.value;clockTimer=setInterval(()=>{now.value=Date.now()},1000);await loadRegions();if(!disposed&&address.value.trim().length>=4){if(editing.value)queuePickup();else void prepare()}})
+onUnmounted(()=>{disposed=true;generation++;clearTimeout(pollTimer);clearInterval(clockTimer);clearTimeout(pickupTimer)})
 </script>
 
 <template>
@@ -168,7 +174,7 @@ onUnmounted(()=>{disposed=true;generation++;clearTimeout(pollTimer);clearInterva
   <header><div><span class="eyebrow">接车与派单</span><h3>接车地点</h3></div><span class="status" role="status">{{ busy?'定位与道路比较中…':expired?'推荐已过期':plan?.approximate?'粗略定位':plan?.location?'已定位':'待定位' }}</span></header>
   <section class="pickup-editor" aria-label="编辑接车地点">
    <AmapLocationMap auto-load point-label="接车地点" :show-guidance="false" :point="point??plan?.location?.point" :approximate="plan?.approximate" :confirmed="Boolean(plan?.location)&&!plan?.approximate" :disabled="submitting" :shops="visibleShops.records" :selected-shop-id="selected" @pick="pickPoint" @choose="chooseFromMap"/>
-   <form class="pickup-fields" @submit.prevent="prepare(Boolean(plan))">
+   <form class="pickup-fields" @submit.prevent="prepare(true)">
     <label>城市<select :value="city" :disabled="submitting||regionLoading" aria-label="接车城市" @change="changeCity(($event.target as HTMLSelectElement).value)"><option value="">请选择城市</option><option v-for="item in cities" :key="item" :value="item">{{ item }}</option></select></label>
     <label>区县<select :value="districtId??''" :disabled="submitting||regionLoading||!city" aria-label="接车区县" @change="changeDistrict(($event.target as HTMLSelectElement).value)"><option value="">请选择区县</option><option v-for="item in districts" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
     <label class="pickup-address" for="automatic-pickup">接车地址<input id="automatic-pickup" :value="address" :disabled="submitting" maxlength="200" placeholder="输入接车道路、门牌或地标" @input="changeAddress(($event.target as HTMLInputElement).value)"></label>
@@ -189,7 +195,7 @@ onUnmounted(()=>{disposed=true;generation++;clearTimeout(pollTimer);clearInterva
   </section>
   <p v-if="error" class="failure" role="alert">{{ error }}</p>
   <button class="dispatch-confirm" v-if="!simulationDestinations&&(error||expired||plan&&['NEEDS_REVIEW','PARTIAL','EXPIRED'].includes(plan.status))" type="button" :disabled="busy||submitting||address.trim().length<4" @click="prepare(true)">重新定位接车位置</button>
-  <DirectoryDispatchPanel v-if="!simulationDestinations" :case-id="caseId" :order="order" :plan-id="plan?.id" :pickup-ready="Boolean(plan?.location)&&!expired&&!busy" :accident-ready="Boolean(order.accidentRegionId)" :disabled="busy||submitting" @changed="emit('changed',$event)" @relocate="prepare(true)"/>
+  <DirectoryDispatchPanel v-if="!simulationDestinations" :case-id="caseId" :order="order" :plan-id="plan?.id" :pickup-pending="editing&&!plan?.location" :pickup-address="plan?.location?.address||address" :pickup-ready="Boolean(plan?.location)&&!expired&&!busy" :accident-ready="Boolean(order.accidentRegionId)" :disabled="busy||submitting" @changed="emit('changed',$event)" @relocate="prepare(true)"/>
   <details :open="simulationDestinations"><summary>已合作网点道路推荐（可选）</summary>
   <section class="shop-catalog" aria-label="已导入网点与接车地点距离"><header><h4>{{ simulationDestinations?'已导入模拟维修网点':'本次合作维修网点' }}</h4><small>{{ visibleShops.total }} 家 · {{ plan?.approximate?'按粗略位置估算':'驾车道路距离' }}</small></header><p v-if="!visibleShops.records.length" class="comparison-scope">{{ busy?'正在计算网点距离…':'尚无可展示网点，请核对服务配置或点击重新计算。' }}</p><div class="shop-choices"><button v-for="(shop,index) in visibleShops.records" :key="shop.shopId" type="button" :disabled="busy||submitting||expired||shop.status!=='READY'||shop.metres==null" :aria-pressed="selected===shop.shopId" @click="choose(shop)"><span><strong>{{ (visibleShops.page-1)*visibleShops.size+index+1 }}. {{ shop.name }}</strong><small>{{ shop.address }}</small><small>{{ selected===shop.shopId?'已选择 · ':'' }}{{ mapStatus(shop.status) }}</small></span><b>{{ shop.metres==null?(shop.status==='NOT_CALCULATED'?'待计算':'距离未知'):(shop.metres/1000).toFixed(2)+' km' }}</b></button><nav v-if="visibleShops.total>visibleShops.size" aria-label="候选网点分页"><button :disabled="busy||visibleShops.page<=1" @click="resultPage(visibleShops.page-1)">上一页</button><span>第{{ visibleShops.page }}页 · 共{{ visibleShops.total }}家</span><button :disabled="busy||visibleShops.page*visibleShops.size>=visibleShops.total" @click="resultPage(visibleShops.page+1)">下一页</button></nav></div></section>
   <p v-if="plan?.message&&!busy" class="notice" :class="{ready:plan.status==='READY'}" role="status">{{ plan.message }}</p>

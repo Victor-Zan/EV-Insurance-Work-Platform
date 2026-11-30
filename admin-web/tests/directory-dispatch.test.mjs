@@ -103,3 +103,12 @@ test('pickup relocation pauses automatic road batches while the parent is busy',
  const f=mount(t,undefined,{}, {post:async()=>distanceResult({status:'RUNNING',processed:0})});await settle()
  f.props.disabled=true;await settle();const before=f.calls.length;await f.state.advanceDistances();assert.equal(f.calls.length,before)
 })
+
+
+test('unfinished pickup clears prior distances and does not fall back to the old alphabetical list',async t=>{
+ const f=mount(t);await settle();assert.equal(f.state.rows[0].metres,1234)
+ f.props.pickupPending=true;f.props.planId=undefined;await settle()
+ const before=f.calls.length;assert.equal(f.state.rows.length,0);assert.equal(f.state.comparison,undefined);await f.state.search();assert.equal(f.calls.length,before)
+ f.props.planId='new-pickup-plan';f.props.pickupPending=false;await settle()
+ assert.equal(f.calls.findLast(c=>c[1].endsWith('/distance-queries'))[2].planId,'new-pickup-plan')
+})

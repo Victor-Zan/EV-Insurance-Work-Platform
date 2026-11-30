@@ -199,3 +199,24 @@ test('changing pickup county removes the previous address prefix so the old coun
  assert.equal(f.calls.at(-1)[2].districtId,8);assert.equal(f.calls.at(-1)[2].address,'合成接车入口10号')
  assert.equal(f.props.order.accidentAddress,'广东省广州市天河区天河区 · 合成接车入口10号')
 })
+
+
+test('completed pickup text automatically resolves once after input debounce with the current county',async t=>{
+ const f=mount(t,async()=>ready(),{order:{accidentRegionId:3}});await settle()
+ t.mock.timers.enable({apis:['setTimeout']})
+ f.state.changeAddress('合成接车路20');t.mock.timers.tick(500);f.state.changeAddress('合成接车路20号')
+ t.mock.timers.tick(899);await settle();assert.equal(f.calls.length,1)
+ t.mock.timers.tick(1);await settle();assert.equal(f.calls.length,2);assert.equal(f.calls.at(-1)[2].address,'合成接车路20号');assert.equal(f.calls.at(-1)[2].districtId,3)
+})
+
+test('explicit pickup search cancels the pending automatic resolve instead of calling twice',async t=>{
+ const f=mount(t,async()=>ready(),{order:{accidentRegionId:3}});await settle();t.mock.timers.enable({apis:['setTimeout']})
+ f.state.changeAddress('合成新的接车地点30号');await f.state.prepare();t.mock.timers.tick(1000);await settle();assert.equal(f.calls.length,2)
+})
+
+
+test('a completed user edit replaces an expired pickup attempt even when the final address matches the old draft',async t=>{
+ const f=mount(t,async(path,body)=>body.retry?ready():{...ready(),status:'EXPIRED',location:null,recommendation:null,selectedShopId:null},{order:{accidentRegionId:3}});await settle();assert.equal(f.state.plan.status,'EXPIRED')
+ t.mock.timers.enable({apis:['setTimeout']});f.state.changeAddress(f.state.address);t.mock.timers.tick(900);await settle()
+ assert.equal(f.calls.at(-1)[2].retry,true);assert.equal(f.state.plan.status,'READY');assert.ok(f.state.plan.location)
+})
