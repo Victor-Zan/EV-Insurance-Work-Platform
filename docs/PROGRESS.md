@@ -3136,3 +3136,6 @@ API用providerManaged=true和remaining=null表达本地不设累计上限、供�
 - 验证：管理端 npm run lint、npm run typecheck、npm test（325/325）及 npm run build 通过。随后增加跨区地址前缀修复，重新通过最终 lint/typecheck/build 与 automatic-dispatch 定向测试（23/23）。构建仅有既有大分块提示。
 - 浏览器隔离验收：实际 DispatchLocation 组件使用合成接口，初始自动填入保存的接车区域；输入失焦不定位，搜索请求携带新接车地址和区县；跨市切换正确使用新区县。1440px 下四控件均 42px 高且同一纵坐标，地图位于上方，无事故地点；390px 下无横向溢出。未操作真实案件、未消耗高德搜索/道路调用。
 - 发布方式：仅管理端静态资源，校验线上完整版本 49b3108 与前端补丁 4ac86c8 后备份并原子替换入口；不重启后端、不迁移数据库。
+
+- 云端已发布：前端 5108f6b79303b30f3dc7f91f071d8dcba3730306，在线入口、build-info、健康状态及 23 个补丁文件摘要核验成功。备份 /var/backups/ev-insurance/pickup-editor-20261130/20261130-114030；后端保持 49b3108，数据库未改动。
+- GitHub 已推送 codex/pickup-map-editor。直接更新默认 main 被自动审批拒绝（授权仅明确覆盖新分支），因此 main 保持 4ac86c8；本次没有绕过该限制。
