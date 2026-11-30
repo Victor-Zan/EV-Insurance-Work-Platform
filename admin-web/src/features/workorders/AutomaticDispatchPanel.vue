@@ -15,11 +15,52 @@ interface Shop {shopId:number;name:string;address:string;status:string;metres:nu
 interface Recommendation {queryId:string;complete:boolean;expiresAt:string;scope?:string;shops:{page:number;size:number;total:number;records:Shop[]}}
 interface Plan {id:string;status:string;message:string;inputAddress:string;source:string;accidentRegion:string;parkingRegion:string;parkingRegionId?:number;location?:{address:string;point:Point};recommendation?:Recommendation;selectedShopId?:number;expiresAt:string;approximate?:boolean;simulation?:boolean}
 interface PlaceChoice {token:string;candidate:{address:string;point:Point;status:string;mock:boolean}}
-interface Draft {address:string;corrected:boolean;point?:Point;selected?:number;planId?:string;requestKey:string;expires:number}
+interface Draft {address:string;corrected:boolean;city?:string;districtId?:number;point?:Point;selected?:number;planId?:string;requestKey:string;expires:number}
+interface PickupDistrict {id:number;province:string;city:string;name:string}
 const base=computed(()=>`/maps/cases/${props.caseId}/automatic-dispatch`)
 const storageKey=computed(()=>`dispatch-draft:${currentUser.value?.id}:${props.caseId}:${props.order.version}`)
 const initialAddress=()=>props.order.dispatchAddressConfirmed?(props.order.parkingAddress??props.order.accidentAddress??''):(props.order.accidentAddress??'')
 const address=ref(initialAddress()),corrected=ref(true),point=ref<Point>(),plan=ref<Plan>(),selected=ref<number>(),selectedShop=ref<Shop>()
+const initialDistrict=()=>props.order.dispatchAddressConfirmed?props.order.parkingRegionId??props.order.accidentRegionId:props.order.accidentRegionId
+const districtId=ref<number|undefined>(initialDistrict()),city=ref(''),regions=ref<PickupDistrict[]>([]),regionError=ref(''),regionLoading=ref(false)
+const cities=computed(()=>[...new Set(regions.value.map(row=>row.city))])
+const districts=computed(()=>regions.value.filter(row=>row.city===city.value))
+function inferRegion(){
+ const matches=regions.value.filter(row=>address.value.includes(row.city)&&address.value.includes(row.name))
+ if(matches.length===1){districtId.value=matches[0]!.id;city.value=matches[0]!.city}
+}
+async function loadRegions(){
+ if(regionLoading.value)return
+ regionLoading.value=true;regionError.value=''
+ try{
+  const loaded:PickupDistrict[]=[]
+  for(let page=1;page<=50;page++){
+   const result=(await httpClient.get('/work-orders/accident-districts',{params:{query:'广东省',page,size:100}})).data.data as {total:number;records:{id:number;name:string}[]}
+   if(result.total>5000)throw new Error('区域资料过多，请联系管理员核对')
+   for(const row of result.records){const parts=row.name.split('/').map(value=>value.trim());if(parts.length!==3||parts.some(value=>!value))throw new Error('区域资料缺少完整省市区县');loaded.push({id:row.id,province:parts[0]!,city:parts[1]!,name:parts[2]!})}
+   if(loaded.length>=result.total){
+    if(loaded.length!==result.total||new Set(loaded.map(row=>row.id)).size!==loaded.length)throw new Error('区域资料发生变化，请重新读取')
+    if(disposed)return
+    regions.value=loaded.filter(row=>row.province==='广东省')
+    const current=regions.value.find(row=>row.id===districtId.value)
+    if(current)city.value=current.city
+    else if(!city.value)inferRegion()
+    return
+   }
+   if(!result.records.length)throw new Error('区域资料未完整加载，请重试')
+  }
+  throw new Error('区域资料未完整加载，请联系管理员')
+ }catch(e){if(!disposed)regionError.value=e instanceof Error?e.message:'接车区域读取失败'}finally{regionLoading.value=false}
+}
+function stripRegionPrefix(){
+ const previous=regions.value.find(row=>row.id===districtId.value)
+ if(!previous)return
+ let street=address.value.trim()
+ for(const part of [previous.province,previous.city,previous.name])while(street.startsWith(part))street=street.slice(part.length).trim()
+ address.value=street.replace(/^[·/\s]+/,'')
+}
+function changeCity(value:string){stripRegionPrefix();city.value=value;districtId.value=undefined;point.value=undefined;editing.value=true;invalidate()}
+function changeDistrict(value:string){stripRegionPrefix();districtId.value=value?Number(value):undefined;point.value=undefined;editing.value=true;invalidate()}
 const busy=ref(false),submitting=ref(false),editing=ref(false),error=ref(''),now=ref(Date.now()),requestKey=ref<string>(crypto.randomUUID())
 const catalog=ref<{page:number;size:number;total:number;records:Shop[]}>({page:1,size:20,total:0,records:[]})
 const visibleShops=computed(()=>plan.value?.recommendation?.shops??catalog.value)
@@ -44,15 +85,14 @@ async function choosePlace(choice:PlaceChoice){
 const canDispatch=computed(()=>!busy.value&&!submitting.value&&!expired.value&&Boolean(plan.value?.location)&&Boolean(selected.value)&&selectedShop.value?.status==='READY'&&selectedShop.value.metres!=null&&Boolean(plan.value&&['READY','PARTIAL','APPROXIMATE'].includes(plan.value.status)))
 let generation=0,lastSubmitted='',restoredPlanId:string|undefined,disposed=false,pollTimer:ReturnType<typeof setTimeout>|undefined,clockTimer:ReturnType<typeof setInterval>|undefined
 function persist(){
- const draft:Draft={address:address.value,corrected:corrected.value,point:point.value,selected:selected.value,planId:plan.value?.id,requestKey:requestKey.value,expires:Date.now()+600000}
+ const draft:Draft={address:address.value,corrected:corrected.value,city:city.value,districtId:districtId.value,point:point.value,selected:selected.value,planId:plan.value?.id,requestKey:requestKey.value,expires:Date.now()+600000}
  try{sessionStorage.setItem(storageKey.value,JSON.stringify(draft))}catch{/* Server deduplication remains authoritative when browser storage is unavailable. */}
 }
 function restore(){
-  try{const value=JSON.parse(sessionStorage.getItem(storageKey.value)??'null') as Draft|null;if(value&&value.expires>Date.now()){address.value=value.address;corrected.value=true;point.value=value.point;selected.value=value.corrected?value.selected:undefined;restoredPlanId=value.corrected?value.planId:undefined;requestKey.value=value.corrected?value.requestKey:crypto.randomUUID()}}catch{/* Ignore an unavailable or malformed local draft. */}
+  try{const value=JSON.parse(sessionStorage.getItem(storageKey.value)??'null') as Draft|null;if(value&&value.expires>Date.now()){address.value=value.address;corrected.value=true;city.value=value.city??'';districtId.value=value.city!==undefined?value.districtId:(value.address.trim()===initialAddress().trim()?initialDistrict():undefined);point.value=value.point;selected.value=value.corrected?value.selected:undefined;restoredPlanId=value.corrected?value.planId:undefined;requestKey.value=value.corrected?value.requestKey:crypto.randomUUID()}}catch{/* Ignore an unavailable or malformed local draft. */}
 }
 function invalidate(){generation++;clearPlaces();clearTimeout(pollTimer);busy.value=false;lastSubmitted='';restoredPlanId=undefined;plan.value=undefined;selected.value=undefined;selectedShop.value=undefined;error.value='';persist()}
-function changeAddress(value:string){editing.value=true;corrected.value=true;address.value=value;point.value=undefined;invalidate()}
-function modifyPickup(){address.value=plan.value?.location?.address||address.value||props.order.parkingAddress||'';corrected.value=true;editing.value=true;invalidate()}
+function changeAddress(value:string){editing.value=true;corrected.value=true;address.value=value;inferRegion();point.value=undefined;invalidate()}
 function pickPoint(value:Point){corrected.value=true;point.value=value;invalidate()}
 function choose(shop:Shop){if(busy.value||expired.value||shop.status!=='READY'||shop.metres==null)return;selected.value=shop.shopId;selectedShop.value=shop;persist()}
 async function apply(value:Plan,requestGeneration:number){
@@ -83,15 +123,15 @@ async function poll(id:string,requestGeneration:number){
 }
 async function prepare(retry=false){
  if(submitting.value||address.value.trim().length<4)return
- const identity=JSON.stringify([props.order.version,address.value.trim(),corrected.value,point.value])
+ if(city.value&&!districtId.value){error.value='请选择接车区县';return}
+ const identity=JSON.stringify([props.order.version,address.value.trim(),corrected.value,districtId.value,point.value])
  if(!retry&&lastSubmitted===identity)return
  lastSubmitted=identity;const requestGeneration=++generation;clearPlaces();clearTimeout(pollTimer)
  const priorPlanId=plan.value?.id
  if(retry){requestKey.value=crypto.randomUUID();selected.value=undefined;selectedShop.value=undefined}
  busy.value=true;error.value='';persist()
  try{
-  const districtId=address.value.trim()===initialAddress().trim()?(props.order.dispatchAddressConfirmed?props.order.parkingRegionId??props.order.accidentRegionId:props.order.accidentRegionId):undefined
-  const value=(await httpClient.post(base.value,{address:address.value.trim(),corrected:corrected.value,districtId,point:point.value??null,retry,requestKey:requestKey.value},{timeout:85000})).data.data as Plan
+  const value=(await httpClient.post(base.value,{address:address.value.trim(),corrected:corrected.value,districtId:districtId.value,point:point.value??null,retry,requestKey:requestKey.value},{timeout:85000})).data.data as Plan
   if(disposed||requestGeneration!==generation)return
   if(priorPlanId&&priorPlanId!==value.id){selected.value=undefined;selectedShop.value=undefined}
   await apply(value,requestGeneration)
@@ -118,17 +158,25 @@ async function dispatch(confirmPossibleDuplicate=false,duplicateReason:string|nu
   }else error.value=e instanceof Error?e.message:'派单结果未确认，请刷新案件核对后重试'
  }finally{submitting.value=false}
 }
-watch(()=>props.order.version,()=>{generation++;clearPlaces();clearTimeout(pollTimer);plan.value=undefined;selected.value=undefined;selectedShop.value=undefined;lastSubmitted='';requestKey.value=crypto.randomUUID();restore();if(!editing.value&&address.value.trim().length>=4)void prepare()})
-onMounted(()=>{restore();void loadCatalog();editing.value=!address.value;clockTimer=setInterval(()=>{now.value=Date.now()},1000);if(address.value.trim().length>=4)void prepare()})
+watch(()=>props.order.version,()=>{generation++;clearPlaces();clearTimeout(pollTimer);plan.value=undefined;selected.value=undefined;selectedShop.value=undefined;lastSubmitted='';requestKey.value=crypto.randomUUID();if(!editing.value){address.value=initialAddress();districtId.value=initialDistrict();city.value=regions.value.find(row=>row.id===districtId.value)?.city??''}restore();if(!editing.value&&address.value.trim().length>=4)void prepare()})
+onMounted(async()=>{restore();void loadCatalog();editing.value=!address.value;clockTimer=setInterval(()=>{now.value=Date.now()},1000);await loadRegions();if(!disposed&&!editing.value&&address.value.trim().length>=4)void prepare()})
 onUnmounted(()=>{disposed=true;generation++;clearTimeout(pollTimer);clearInterval(clockTimer)})
 </script>
 
 <template>
  <section class="automatic-dispatch" aria-label="自动定位与网点推荐" :aria-busy="busy||submitting">
-  <header><div><span class="eyebrow">接车与派单</span><h3>接车地点与维修网点</h3></div><span class="status" role="status">{{ busy?'定位与道路比较中…':expired?'推荐已过期':plan?.approximate?'粗略定位':plan?.status==='READY'?'推荐已就绪':'待核对' }}</span></header>
-  <dl class="facts"><div class="pickup-fact"><dt>接车地点</dt><dd><strong>{{ plan?.location?.address||address||'请补充接车地点' }}</strong><small>测距起点 · 接车地点 → 维修网点</small></dd><button class="dispatch-confirm" type="button" :disabled="submitting" @click="modifyPickup">修改接车地点</button></div><div class="accident-fact"><dt>事故地点</dt><dd>{{ order.accidentAddress||'未填写详细地址' }}<small v-if="plan?.accidentRegion">{{ plan.accidentRegion }}</small></dd></div></dl>
-  <div class="correction"><label for="automatic-pickup">接车地点<input id="automatic-pickup" :value="address" :disabled="submitting" maxlength="200" placeholder="请输入接车区县、道路及具体门牌或地标入口" @input="changeAddress(($event.target as HTMLInputElement).value)" @keydown.enter.prevent="prepare()" @blur="prepare()"></label><p>回车或离开输入框后，按接车地点重新测距。</p></div>
-  <section class="map-correction" aria-label="接车地点与网点地图"><h4>接车地点与网点位置 <span v-if="plan?.approximate" class="precision-label">路段级粗略定位</span></h4><AmapLocationMap auto-load :point="point??plan?.location?.point" :approximate="plan?.approximate" :confirmed="Boolean(plan?.location)&&!plan?.approximate" :disabled="busy||submitting" :shops="visibleShops.records" :selected-shop-id="selected" @pick="pickPoint" @choose="chooseFromMap"/><button v-if="point" class="dispatch-confirm" type="button" :disabled="busy||submitting" @click="prepare(true)">使用所选接车点重新推荐</button></section>
+  <header><div><span class="eyebrow">接车与派单</span><h3>接车地点</h3></div><span class="status" role="status">{{ busy?'定位与道路比较中…':expired?'推荐已过期':plan?.approximate?'粗略定位':plan?.location?'已定位':'待定位' }}</span></header>
+  <section class="pickup-editor" aria-label="编辑接车地点">
+   <AmapLocationMap auto-load point-label="接车地点" :show-guidance="false" :point="point??plan?.location?.point" :approximate="plan?.approximate" :confirmed="Boolean(plan?.location)&&!plan?.approximate" :disabled="submitting" :shops="visibleShops.records" :selected-shop-id="selected" @pick="pickPoint" @choose="chooseFromMap"/>
+   <form class="pickup-fields" @submit.prevent="prepare(Boolean(plan))">
+    <label>城市<select :value="city" :disabled="submitting||regionLoading" aria-label="接车城市" @change="changeCity(($event.target as HTMLSelectElement).value)"><option value="">请选择城市</option><option v-for="item in cities" :key="item" :value="item">{{ item }}</option></select></label>
+    <label>区县<select :value="districtId??''" :disabled="submitting||regionLoading||!city" aria-label="接车区县" @change="changeDistrict(($event.target as HTMLSelectElement).value)"><option value="">请选择区县</option><option v-for="item in districts" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
+    <label class="pickup-address" for="automatic-pickup">接车地址<input id="automatic-pickup" :value="address" :disabled="submitting" maxlength="200" placeholder="输入接车道路、门牌或地标" @input="changeAddress(($event.target as HTMLInputElement).value)"></label>
+    <button class="dispatch-confirm" type="submit" :disabled="busy||submitting||address.trim().length<4">{{ busy?'正在定位…':'搜索位置' }}</button>
+   </form>
+   <p v-if="regionError" class="failure" role="alert">{{ regionError }} <button type="button" @click="loadRegions">重试读取区域</button></p>
+   <button v-if="point" class="dispatch-confirm map-point-action" type="button" :disabled="busy||submitting" @click="prepare(true)">使用所选接车点重新推荐</button>
+  </section>
   <p v-if="!simulationDestinations&&!plan?.location&&plan?.message" class="notice" role="status">接车位置尚未就绪：{{ plan.message }}</p>
   <section v-if="plan?.status==='NEEDS_REVIEW'&&!plan.location&&plan.parkingRegionId&&!expired" class="landmark-search" aria-label="地标候选核对">
    <p>大厦、园区等简称可能对应多个地点。可在{{ plan.parkingRegion }}搜索候选，核对具体建筑与入口后选择。</p>
@@ -156,7 +204,7 @@ onUnmounted(()=>{disposed=true;generation++;clearTimeout(pollTimer);clearInterva
 </template>
 
 <style scoped>
-.automatic-dispatch{display:grid;gap:20px;padding:24px;border:1px solid #dce4df;border-radius:11px;background:#fff;color:#304c3b}.automatic-dispatch header,.recommended>div,.final-action,.facts>div,footer{display:flex;align-items:center;justify-content:space-between;gap:16px}.automatic-dispatch h3{font-size:20px;margin:5px 0 0}.eyebrow,.status{font-size:12px;color:#697d70}.status{padding:7px 10px;background:#f1f5f2;border-radius:20px}.facts{margin:0;display:grid;gap:20px}.facts>div{align-items:flex-start}.facts dt{width:64px;flex-shrink:0;color:#748479;font-size:13px}.facts dd{flex:1;margin:0;line-height:1.7;font-size:14px;overflow-wrap:anywhere}.facts small,.shop-choices small{display:block;color:#748479;font-size:12px}.automatic-dispatch button,.automatic-dispatch input{font:inherit;border:1px solid #cad7ce;border-radius:6px;background:#fff;color:#365b45;padding:9px 12px;box-sizing:border-box}.automatic-dispatch button{cursor:pointer;font-size:13px;min-height:38px}.automatic-dispatch button:disabled{opacity:.5;cursor:not-allowed}.automatic-dispatch button:focus-visible,.automatic-dispatch input:focus-visible{outline:2px solid #477b60;outline-offset:2px}.automatic-dispatch .primary{background:#365f4b;color:#fff;border-color:#365f4b;padding:12px 22px;margin-left:auto}.correction{padding:16px;background:#f6f8f6;border-radius:7px}.correction label{display:grid;gap:9px;font-size:13px}.correction input{width:100%}.correction p,footer p,.map-correction p{font-size:12px;color:#748479;line-height:1.8;margin-bottom:0}.notice,.failure{padding:12px 15px;margin:0;border-radius:6px;background:#fbf7ec;color:#826839;font-size:13px;line-height:1.8}.notice.ready{background:#eef6ef;color:#3b6a49}.failure{background:#fff2ef;color:#944d40}.recommended{padding:20px;background:#f3f7f3;border:1px solid #d8e5d9;border-radius:8px}.recommended h4{font-size:18px;margin:12px 0}.recommended strong{font-size:22px;white-space:nowrap}.recommended p,.recommended small{font-size:12px;color:#6f8375;margin:0 0 6px}.shop-choices{display:grid;gap:8px}.shop-choices>button{display:flex;text-align:left;align-items:center;justify-content:space-between;gap:16px}.shop-choices [aria-pressed=true]{border-color:#477b60;background:#eff6ef}.shop-choices b{white-space:nowrap}.shop-choices nav{display:flex;justify-content:space-between;align-items:center;font-size:12px}.map-correction{font-size:13px;border-top:1px solid #e4eae5;padding-top:18px}.map-correction summary{cursor:pointer;margin-bottom:12px}footer{align-items:flex-start;border-top:1px solid #e4eae5;padding-top:14px}footer p{margin:0;max-width:60%}@media(max-width:700px){.automatic-dispatch{padding:16px}.facts>div{flex-wrap:wrap}.facts dd{min-width:60%}.facts button{margin-left:80px}.automatic-dispatch header,footer{align-items:flex-start;flex-direction:column}footer p{max-width:none}.final-action{flex-wrap:wrap}.automatic-dispatch .primary{width:100%}}
+.automatic-dispatch{display:grid;gap:20px;padding:24px;border:1px solid #dce4df;border-radius:11px;background:#fff;color:#304c3b}.automatic-dispatch header,.recommended>div,.final-action,.facts>div,footer{display:flex;align-items:center;justify-content:space-between;gap:16px}.automatic-dispatch h3{font-size:20px;margin:5px 0 0}.eyebrow,.status{font-size:12px;color:#697d70}.status{padding:7px 10px;background:#f1f5f2;border-radius:20px}.facts{margin:0;display:grid;gap:20px}.facts>div{align-items:flex-start}.facts dt{width:64px;flex-shrink:0;color:#748479;font-size:13px}.facts dd{flex:1;margin:0;line-height:1.7;font-size:14px;overflow-wrap:anywhere}.facts small,.shop-choices small{display:block;color:#748479;font-size:12px}.automatic-dispatch button,.automatic-dispatch input,.automatic-dispatch select{font:inherit;border:1px solid #cad7ce;border-radius:6px;background:#fff;color:#365b45;padding:9px 12px;box-sizing:border-box}.automatic-dispatch button{cursor:pointer;font-size:13px;min-height:38px}.automatic-dispatch button:disabled{opacity:.5;cursor:not-allowed}.automatic-dispatch button:focus-visible,.automatic-dispatch input:focus-visible,.automatic-dispatch select:focus-visible{outline:2px solid #477b60;outline-offset:2px}.automatic-dispatch .primary{background:#365f4b;color:#fff;border-color:#365f4b;padding:12px 22px;margin-left:auto}.correction{padding:16px;background:#f6f8f6;border-radius:7px}.correction label{display:grid;gap:9px;font-size:13px}.correction input{width:100%}.correction p,footer p,.map-correction p{font-size:12px;color:#748479;line-height:1.8;margin-bottom:0}.notice,.failure{padding:12px 15px;margin:0;border-radius:6px;background:#fbf7ec;color:#826839;font-size:13px;line-height:1.8}.notice.ready{background:#eef6ef;color:#3b6a49}.failure{background:#fff2ef;color:#944d40}.recommended{padding:20px;background:#f3f7f3;border:1px solid #d8e5d9;border-radius:8px}.recommended h4{font-size:18px;margin:12px 0}.recommended strong{font-size:22px;white-space:nowrap}.recommended p,.recommended small{font-size:12px;color:#6f8375;margin:0 0 6px}.shop-choices{display:grid;gap:8px}.shop-choices>button{display:flex;text-align:left;align-items:center;justify-content:space-between;gap:16px}.shop-choices [aria-pressed=true]{border-color:#477b60;background:#eff6ef}.shop-choices b{white-space:nowrap}.shop-choices nav{display:flex;justify-content:space-between;align-items:center;font-size:12px}.map-correction{font-size:13px;border-top:1px solid #e4eae5;padding-top:18px}.map-correction summary{cursor:pointer;margin-bottom:12px}footer{align-items:flex-start;border-top:1px solid #e4eae5;padding-top:14px}footer p{margin:0;max-width:60%}@media(max-width:700px){.automatic-dispatch{padding:16px}.facts>div{flex-wrap:wrap}.facts dd{min-width:60%}.facts button{margin-left:80px}.automatic-dispatch header,footer{align-items:flex-start;flex-direction:column}footer p{max-width:none}.final-action{flex-wrap:wrap}.automatic-dispatch .primary{width:100%}}
 @media(max-width:700px){.recommended>div{display:block}.recommended strong{display:block;margin:6px 0 12px}.recommended h4{font-size:16px;line-height:1.6}.shop-choices>button{align-items:flex-start;flex-direction:column;gap:8px}}
 .comparison-scope{font-size:12px;line-height:1.8;color:#748479;margin:0}.map-correction h4,.shop-catalog h4{font-size:15px;margin:0 0 12px}.shop-catalog header{margin-bottom:10px}.shop-catalog header small{font-size:12px;color:#748479}.precision-label{font-size:12px;color:#936927;font-weight:400;margin-left:8px}
 </style>
@@ -166,4 +214,8 @@ onUnmounted(()=>{disposed=true;generation++;clearTimeout(pollTimer);clearInterva
 
 <style scoped>
 .pickup-fact{padding:16px;background:#edf4ef;border:1px solid #c9dcd0;border-radius:8px}.pickup-fact dd strong{font-size:17px;color:#294d3f}.accident-fact{padding:0 16px}.accident-fact dd{font-size:13px;color:#708074}@media(max-width:700px){.pickup-fact button{margin-left:0;width:100%}.pickup-fact dd strong{font-size:15px}.accident-fact{padding:0}}
+</style>
+
+<style scoped>
+.pickup-editor{display:grid;gap:16px;min-width:0}.pickup-fields{display:grid;grid-template-columns:minmax(120px,1fr) minmax(120px,1fr) minmax(220px,4fr) auto;gap:16px;align-items:end}.pickup-fields label{display:grid;margin:0;gap:8px;min-width:0;font-size:13px;color:#60796c}.pickup-fields input,.pickup-fields select,.pickup-fields>button{width:100%;height:42px;min-width:0}.pickup-fields>button{white-space:nowrap}.map-point-action{justify-self:start}@media(max-width:1000px){.pickup-fields{grid-template-columns:1fr 1fr}.pickup-address{grid-column:1/-1}.pickup-fields>button{grid-column:1/-1}}@media(max-width:400px){.pickup-fields{gap:12px}.pickup-fields select{padding:9px 6px}}
 </style>
