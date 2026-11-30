@@ -15,7 +15,8 @@ public class MapLocationService {
     private final MapProvider provider;
     private final RegionMapper regions;
     private final AuditService audit;
-    private final Map<UUID,Session> sessions=new HashMap<>();
+    private static final int MAX_CACHED_SESSIONS=1000;
+    private final Map<UUID,Session> sessions=new LinkedHashMap<>();
     public MapLocationService(MapProvider provider,RegionMapper regions,AuditService audit){this.provider=provider;this.regions=regions;this.audit=audit;}
     @org.springframework.scheduling.annotation.Scheduled(fixedDelay=60000)
     public synchronized void purgeExpired(){sessions.values().removeIf(session->session.expires().isBefore(Instant.now()));}
@@ -47,13 +48,9 @@ public class MapLocationService {
     public PlaceChoices places(long districtId,String keywords,int page){
         access();var expected=address(districtId,keywords);
         if(keywords.length()>80||page<1||page>20)throw ApiException.invalid("地点名称最多80个字符，页码范围1至20");
-        ensurePlaceCapacity();
+        purgeExpired();
         var result=provider.places(expected,page);
         return new PlaceChoices(result.page(),result.size(),result.hasMore(),remember(districtId,result.records()));
-    }
-    private synchronized void ensurePlaceCapacity(){
-        sessions.values().removeIf(s->s.expires().isBefore(Instant.now()));long actor=CurrentUser.require().id();
-        if(sessions.size()+10>1000||sessions.values().stream().filter(s->s.actorId()==actor).count()+10>40)throw ApiException.conflict("MAP_SESSION_LIMIT","当前位置候选过多，请稍后再搜索；尚未调用高德");
     }
     public List<Choice> selectedPoint(long districtId,MapProvider.Point point){
         access();var expected=address(districtId,"地图选点人工核对");GuangdongAddress.point(point);
@@ -65,7 +62,13 @@ public class MapLocationService {
     synchronized List<Choice> remember(long district,List<MapProvider.AddressCandidate> candidates){
         sessions.values().removeIf(s->s.expires().isBefore(Instant.now()));
         long actor=CurrentUser.require().id();
-        if(sessions.size()+candidates.size()>1000||sessions.values().stream().filter(s->s.actorId()==actor).count()+candidates.size()>40)throw ApiException.conflict("MAP_SESSION_LIMIT","当前位置候选过多，请稍后再查询");
+        // Reclaim old previews instead of making a busy staff account wait to search.
+        // Confirmed locations are retained ahead of unconfirmed search results.
+        if(candidates.size()>MAX_CACHED_SESSIONS)throw MapFailure.of("BAD_RESPONSE");
+        while(sessions.size()+candidates.size()>MAX_CACHED_SESSIONS){
+            UUID oldest=sessions.values().stream().filter(s->!s.confirmed()).map(Session::token).findFirst().orElse(sessions.keySet().iterator().next());
+            sessions.remove(oldest);
+        }
         return candidates.stream().map(c->{UUID token=UUID.randomUUID();sessions.put(token,new Session(token,actor,district,c,false,Instant.now().plusSeconds(600),provider.providerId()));return new Choice(token,c);}).toList();
     }
     public synchronized Session confirm(UUID token){

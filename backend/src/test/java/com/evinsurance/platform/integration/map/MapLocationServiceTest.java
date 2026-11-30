@@ -45,4 +45,49 @@ class MapLocationServiceTest {
         when(provider.locate(point)).thenReturn(new MapProvider.AddressCandidate("合成地图选点",point,"广东省","广州市","天河区","440106","REVERSE","REQUIRES_CONFIRMATION",false));var choice=service.selectedPoint(3,point).getFirst();assertThat(choice.candidate().status()).isEqualTo("REQUIRES_CONFIRMATION");assertThat(service.session(choice.token(),false).confirmed()).isFalse();verify(provider,times(1)).locate(point);
         when(provider.locate(point)).thenReturn(new MapProvider.AddressCandidate("同名外省",point,"湖南省","广州市","天河区","430106","REVERSE","REQUIRES_CONFIRMATION",false));var foreign=service.selectedPoint(3,point).getFirst();assertThat(foreign.candidate().status()).isEqualTo("REGION_MISMATCH");assertThatThrownBy(()->service.confirm(foreign.token())).isInstanceOf(com.evinsurance.platform.foundation.api.ApiException.class);
     }
+    private MapProvider.AddressCandidate candidate(){return new MapProvider.AddressCandidate("合成街道10号",new MapProvider.Point(23,113),"广东省","广州市","天河区","440106","兴趣点","REQUIRES_CONFIRMATION",false);}
+    private void searchSetup(){
+        role(Role.CUSTOMER_SERVICE);
+        when(regions.selectById(3L)).thenReturn(region(3,2L,3,"440106","天河区"));
+        when(regions.selectById(2L)).thenReturn(region(2,1L,2,"440100","广州市"));
+        when(regions.selectOne(any())).thenReturn(region(1,null,1,"440000","广东省"));
+        when(provider.providerId()).thenReturn("AMAP_WEB_V1");
+        when(provider.places(any(),anyInt())).thenReturn(new MapProvider.PlacePage(1,10,false,Collections.nCopies(10,candidate())));
+    }
+    @Test void repeatedSearchesContinueBeyondFortyCandidatesWithoutWaitingOrAutomaticRetries(){
+        searchSetup();UUID last=null;
+        for(int i=0;i<12;i++){var choices=service.places(3,"合成街道10号",1);assertThat(choices.records()).hasSize(10);last=choices.records().getLast().token();}
+        assertThat(service.session(last,false).confirmed()).isFalse();
+        verify(provider,times(12)).places(any(),eq(1));
+        assertThatThrownBy(()->service.places(3,"合成街道10号",21)).isInstanceOf(com.evinsurance.platform.foundation.api.ApiException.class);
+        verify(provider,times(12)).places(any(),anyInt());
+    }
+    @Test void cachePressureEvictsOldUnconfirmedCandidatesAndRetainsConfirmedLocations(){
+        searchSetup();var confirmed=service.remember(3,List.of(candidate())).getFirst();service.confirm(confirmed.token());
+        var oldest=service.remember(3,List.of(candidate())).getFirst();
+        for(int i=0;i<110;i++)assertThat(service.places(3,"合成街道10号",1).records()).hasSize(10);
+        assertThat(service.session(confirmed.token(),true).confirmed()).isTrue();
+        assertThatThrownBy(()->service.session(oldest.token(),false)).extracting("code").isEqualTo("NOT_FOUND");
+        assertThat((Map<?,?>)org.springframework.test.util.ReflectionTestUtils.getField(service,"sessions")).hasSize(1000);
+        verify(provider,times(110)).places(any(),eq(1));
+    }
+    @Test void fullConfirmedCacheStillAcceptsNewSearchAndNeverReturnsAlreadyEvictedNewCandidates(){
+        searchSetup();UUID oldest=null;
+        for(int i=0;i<1000;i++){var choice=service.remember(3,List.of(candidate())).getFirst();if(i==0)oldest=choice.token();service.confirm(choice.token());}
+        var latest=service.places(3,"合成街道10号",1);
+        for(var choice:latest.records())assertThat(service.session(choice.token(),false).confirmed()).isFalse();
+        UUID evicted=oldest;assertThatThrownBy(()->service.session(evicted,false)).extracting("code").isEqualTo("NOT_FOUND");
+        assertThat((Map<?,?>)org.springframework.test.util.ReflectionTestUtils.getField(service,"sessions")).hasSize(1000);
+    }
+    @Test void expiryAndActorIsolationRemainEnforcedWithoutAnAccountCandidateQuota(){
+        searchSetup();var choice=service.remember(3,List.of(candidate())).getFirst();var saved=service.session(choice.token(),false);
+        var other=new CurrentUser(2,"synthetic-other","合成另一客服",Set.of(Role.CUSTOMER_SERVICE),null,0);
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(other,null,List.of()));
+        assertThatThrownBy(()->service.session(choice.token(),false)).extracting("code").isEqualTo("NOT_FOUND");
+        role(Role.CUSTOMER_SERVICE);
+        @SuppressWarnings("unchecked") var cache=(Map<UUID,MapLocationService.Session>)org.springframework.test.util.ReflectionTestUtils.getField(service,"sessions");
+        cache.put(saved.token(),new MapLocationService.Session(saved.token(),saved.actorId(),saved.districtId(),saved.candidate(),saved.confirmed(),java.time.Instant.now().minusSeconds(1),saved.provider()));
+        assertThatThrownBy(()->service.confirm(saved.token())).extracting("code").isEqualTo("MAP_LOCATION_EXPIRED");
+        service.places(3,"合成街道10号",1);assertThat(cache).doesNotContainKey(saved.token());
+    }
 }

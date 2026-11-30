@@ -103,6 +103,20 @@ class MapRecommendationPostgresIT {
         postJson(automaticPath(id)+"/dispatch",cs,body,key,200);assertThat(db.queryForObject("select count(*) from work_order_assignment where work_order_id=?",Long.class,caseId)).isEqualTo(1);
         assertThat(routes.get()).isEqualTo(3);flyway.validate();
     }
+    @Test void repeatedStaffPlaceSearchesPassTheOldCandidateQuotaWithoutWritingCaseData()throws Exception{
+        var before=db.queryForMap("select version,accident_region_id,parking_address from work_order where id=?",caseId);
+        when(provider.places(any(),eq(1))).thenAnswer(inv->{var a=(MapProvider.Address)inv.getArgument(0);return new MapProvider.PlacePage(1,10,false,Collections.nCopies(10,new MapProvider.AddressCandidate("合成地标入口",new MapProvider.Point(23,113),"广东省",a.city(),a.district(),a.districtAdcode(),"兴趣点","REQUIRES_CONFIRMATION",false)));});
+        var request=Map.of("districtId",district,"keywords","合成地标入口","page",1);
+        for(String token:List.of(cs,admin))for(int i=0;i<8;i++){
+            var result=postJson("/api/v1/maps/locations/places",token,request,null,200).path("data");
+            assertThat(result.path("records").size()).isEqualTo(10);
+            String location=result.path("records").get(0).path("token").asString();
+            mvc.perform(get("/api/v1/maps/locations/"+location).header("Authorization","Bearer "+token)).andExpect(status().isOk());
+        }
+        for(String token:List.of(shop,owner))postJson("/api/v1/maps/locations/places",token,request,null,403);
+        verify(provider,times(16)).places(any(),eq(1));assertThat(routes.get()).isZero();
+        assertThat(db.queryForMap("select version,accident_region_id,parking_address from work_order where id=?",caseId)).isEqualTo(before);
+    }
     @Test void ambiguousLandmarkExposesSearchDistrictAndExplicitPointUsesExistingVerification()throws Exception{
         var before=db.queryForMap("select version,accident_region_id,parking_address from work_order where id=?",caseId);
         doAnswer(inv->{var a=(MapProvider.Address)inv.getArgument(0);return List.of(
