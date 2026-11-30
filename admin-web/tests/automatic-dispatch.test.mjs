@@ -27,7 +27,7 @@ function mount(t,post,options={}){
  const renderer=Vue.createRenderer({createComment:()=>({}),insert(){},remove(){},parentNode:()=>null,nextSibling:()=>null})
  const props=Vue.reactive({caseId:'synthetic-case',simulationDestinations:options.simulationDestinations??false,order:{version:1,status:'PENDING_DISPATCH',accidentAddress:'广州市天河区测试入口10号',...options.order}})
  const app=renderer.createApp(component,{...props,onChanged:value=>events.push(['changed',value])});app.mount({});t.after(()=>app.unmount())
- return {state:app._instance.setupState,calls,events,storage}
+ return {state:app._instance.setupState,calls,events,storage,props}
 }
 test('ambiguous landmark waits for explicit paged search and chosen point verification without dispatching',async t=>{
  const f=mount(t,async(path,body)=>path==='/maps/locations/places'?{page:body.page,hasMore:body.page===1,records:[landmark()]}:body.point?ready():ambiguous(),{order:{accidentAddress:'福田区平安大厦'}})
@@ -37,7 +37,7 @@ test('ambiguous landmark waits for explicit paged search and chosen point verifi
  await f.state.searchPlaces(2);assert.equal(f.state.places.page,2)
  await f.state.choosePlace(f.state.places.records[0])
  assert.deepEqual(f.calls.at(-1)[2].point,landmark().candidate.point);assert.equal(f.calls.at(-1)[2].retry,true)
- assert.equal(f.state.address,'福田区平安大厦');assert.equal(f.calls.at(-1)[2].corrected,false)
+ assert.equal(f.state.address,'福田区平安大厦');assert.equal(f.calls.at(-1)[2].corrected,true)
  assert.equal(f.calls.some(c=>c[1].endsWith('/dispatch')),false);assert.deepEqual(f.events,[])
 })
 
@@ -60,13 +60,13 @@ test('changed input discards late place search and failed searches retain input 
 
 test('accepted address starts once; enter followed by blur and repeated same input do not repeat geocoding',async t=>{
  const f=mount(t,async()=>ready());await settle();await f.state.prepare();await f.state.prepare()
- assert.equal(f.calls.length,1);assert.equal(f.calls[0][2].corrected,false);assert.equal(f.state.selected,1);assert.equal(f.state.canDispatch,true)
+ assert.equal(f.calls.length,1);assert.equal(f.calls[0][2].corrected,true);assert.equal(f.state.selected,1);assert.equal(f.state.canDispatch,true)
  assert.equal(f.calls.some(c=>/dispatch-location|accident-district|\/dispatch$/.test(c[1])),false)
 })
-test('empty first address waits for completed input and preserves original accident source',async t=>{
+test('empty first address waits for completed pickup input without selecting accident edit mode',async t=>{
  const f=mount(t,async()=>ready(),{order:{accidentAddress:''}});await settle();assert.equal(f.calls.length,0)
  f.state.changeAddress('');await f.state.prepare();assert.equal(f.calls.length,0)
- f.state.changeAddress('广州市天河区测试入口20号');await f.state.prepare();await f.state.prepare();assert.equal(f.calls.length,1);assert.equal(f.calls[0][2].corrected,false)
+ f.state.changeAddress('广州市天河区测试入口20号');await f.state.prepare();await f.state.prepare();assert.equal(f.calls.length,1);assert.equal(f.calls[0][2].corrected,true)
 })
 test('changed pickup rejects a late old result and keeps failed input for explicit retry',async t=>{
  let finish;const f=mount(t,()=>new Promise(resolve=>{finish=resolve}));await settle()
@@ -100,11 +100,11 @@ test('simulation catalog is visible before geocoding and map selection follows t
 test('rough location preserves its accuracy and selected shop while allowing dispatch',async t=>{
  const f=mount(t,async()=>({...ready(),status:'APPROXIMATE',approximate:true,simulation:true}));await settle()
  assert.equal(f.state.selected,1);assert.equal(f.state.plan.location.point.longitude,113);assert.equal(f.state.canDispatch,true)
- f.state.changeAddress('广州市天河区补充后的事故地点20号');await f.state.prepare();assert.equal(f.calls.at(-1)[2].corrected,false);assert.equal(f.calls.at(-1)[2].address,'广州市天河区补充后的事故地点20号')
+ f.state.changeAddress('广州市天河区补充后的事故地点20号');await f.state.prepare();assert.equal(f.calls.at(-1)[2].corrected,true);assert.equal(f.calls.at(-1)[2].address,'广州市天河区补充后的事故地点20号')
 })
-test('correcting a map point preserves accident-address edit mode unless the vehicle was explicitly moved',async t=>{
+test('correcting a map point always uses pickup edit mode',async t=>{
  const f=mount(t,async()=>ready());await settle();f.state.changeAddress('广州市天河区已补充事故入口30号');f.state.pickPoint({latitude:23.1,longitude:113.1});await f.state.prepare()
- assert.equal(f.calls.at(-1)[2].corrected,false);assert.deepEqual(f.calls.at(-1)[2].point,{latitude:23.1,longitude:113.1})
+ assert.equal(f.calls.at(-1)[2].corrected,true);assert.deepEqual(f.calls.at(-1)[2].point,{latitude:23.1,longitude:113.1})
 })
 test('a late previous-plan response cannot clear a newer manual shop selection',async t=>{
  let count=0,oldFinish,newFinish
@@ -116,4 +116,22 @@ test('a late previous-plan response cannot clear a newer manual shop selection',
  test('a missing location or an uncalculated destination never opens dispatch',async t=>{
  const f=mount(t,async()=>({...ready(),location:null,status:'APPROXIMATE',approximate:true}));await settle();assert.equal(f.state.canDispatch,false)
  f.state.plan=ready();f.state.selectedShop={...row(1,null),status:'NOT_CALCULATED'};assert.equal(f.state.canDispatch,false)
+})
+
+
+test('saved pickup location is measured with its own district and never submitted as an accident edit',async t=>{
+ const f=mount(t,async()=>ready(),{order:{dispatchAddressConfirmed:true,parkingAddress:'合成接车街道10号',parkingRegionId:8,accidentRegionId:3}});await settle()
+ assert.equal(f.calls[0][2].address,'合成接车街道10号');assert.equal(f.calls[0][2].corrected,true);assert.equal(f.calls[0][2].districtId,8)
+ const original=f.props.order.accidentAddress
+ f.state.changeAddress('深圳市福田区新的接车入口20号');await f.state.prepare()
+ assert.equal(f.calls.at(-1)[2].corrected,true);assert.equal(f.calls.at(-1)[2].districtId,undefined);assert.equal(f.props.order.accidentAddress,original)
+ assert.equal(f.calls.some(c=>/accident-district|dispatch-location|\/dispatch$/.test(c[1])),false)
+})
+
+test('legacy accident-mode draft migrates to pickup mode with a new request key and no stale plan reuse',async t=>{
+ const legacyKey='synthetic-legacy-accident-key'
+ const storage=new Map([['dispatch-draft:99:synthetic-case:1',JSON.stringify({address:'深圳市福田区旧草稿接车地址',corrected:false,planId:'old-accident-plan',selected:2,requestKey:legacyKey,expires:Date.now()+600000})]])
+ const f=mount(t,async()=>ready(),{storage});await settle()
+ assert.equal(f.calls[0][2].corrected,true);assert.notEqual(f.calls[0][2].requestKey,legacyKey);assert.equal(f.calls[0][2].address,'深圳市福田区旧草稿接车地址')
+ assert.equal(f.state.selected,1)
 })

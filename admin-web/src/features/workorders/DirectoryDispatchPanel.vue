@@ -72,13 +72,13 @@ onUnmounted(()=>{disposed=true;generation++;searchGeneration++})
    <button class="location-edit" type="button" :disabled="busy||disabled" @click="showLocationEditor=!showLocationEditor">{{ showLocationEditor?'收起位置修改':'修改门店位置（可选）' }}</button>
    <section v-if="showLocationEditor" class="location-editor" aria-label="修改门店位置">
     <AmapLocationMap auto-load point-label="维修门店位置" :point="correction??chosen?.candidate.point??choices[0]?.candidate.point" :disabled="busy||disabled" :confirmed="Boolean(chosen)&&!correction" @pick="pick"/>
-    <button v-if="correction" type="button" :disabled="busy" @click="correct">保存所选门店位置</button>
+    <button v-if="correction" class="dispatch-confirm" type="button" :disabled="busy" @click="correct">保存所选门店位置</button>
     <label v-for="choice in choices" :key="choice.token" class="location-choice"><input v-model="token" type="radio" :value="choice.token" :disabled="busy||choice.candidate.mock||choice.candidate.status!=='REQUIRES_CONFIRMATION'">{{ choice.candidate.address }}</label>
    </section>
-   <section v-if="blockingReasons.length" class="blocked" aria-label="派单尚缺条件" role="status"><strong>暂不能派单：</strong><ul><li v-for="reason in blockingReasons" :key="reason">{{ reason }}</li></ul><button v-if="!pickupReady||!planId" type="button" :disabled="busy||disabled" @click="emit('relocate')">重新定位接车位置</button></section>
+   <section v-if="blockingReasons.length" class="blocked" aria-label="派单尚缺条件" role="status"><strong>暂不能派单：</strong><ul><li v-for="reason in blockingReasons" :key="reason">{{ reason }}</li></ul><button v-if="!pickupReady||!planId" class="dispatch-confirm" type="button" :disabled="busy||disabled" @click="emit('relocate')">重新定位接车位置</button></section>
    <AccidentDistrictReview v-if="!accidentReady&&order" :order="order" @changed="emit('changed')"/>
    <p class="dispatch-consent">点击“确认派单”即确认门店信息准确、能维修本案车辆并愿意接单。仅为本案登记；门店账号仍需邀请开通。</p>
-   <button class="primary" type="button" :disabled="!canDispatch" @click="dispatch()">{{ busy?'处理中…':'确认派单' }}</button>
+   <button class="primary dispatch-confirm" type="button" :disabled="!canDispatch" @click="dispatch()">{{ busy?'处理中…':'确认派单' }}</button>
   </article>
   <p v-if="error" role="alert">{{ error }}</p>
  </section>
