@@ -31,7 +31,10 @@ function fixture(roles=['CUSTOMER_SERVICE']){
   if(commands.has(key))return clone(commands.get(key))
   if(failure){failures.delete(kind);if(failure instanceof Error)throw failure;if(failure==='before')throw Error('合成网络失败')}
   assert.equal(body.expectedVersion,value.version)
-  if(kind==='targets'){const field=body.direction==='PAY'?'payable':'receivable';value[field]={...value[field],target:body.amount}}
+  if(kind==='targets'){
+   const field=body.direction==='PAY'?'payable':'receivable';value[field]={...value[field],target:body.amount}
+   if(body.direction==='PAY'&&value.financialBasis?.rule==='ASSESSMENT_NEGOTIATED_PAY_V2')value.financialBasis={...value.financialBasis,shopAmount:body.amount}
+  }
   if(kind==='entries'){
    assert.equal(ledger.some(entry=>entry.transactionNo===body.transactionNo),false)
    ledger.unshift({id:'entry-'+ledger.length,...clone(body),reversed:false})
@@ -56,6 +59,51 @@ function elements(f){
  function visit(v){if(!v||typeof v!=='object')return;if(typeof v.type==='string')nodes.push(v);if(Array.isArray(v.children))v.children.forEach(visit)}visit(render(Vue.proxyRefs(f.context),[]));return nodes
 }
 const buttons=f=>elements(f).filter(node=>node.type==='button')
+
+function negotiatedFixture(){
+ const f=fixture()
+ f.confirmed('800.00')
+ f.set({flowStage:'WAITING_SHOP_SETTLEMENT',receiveConfirmed:true,payable:{target:null,net:'0.00',status:'UNSET'},
+  financialBasis:{rule:'ASSESSMENT_NEGOTIATED_PAY_V2',basisVersion:4,insuranceAmount:'800.00',reviewedQuoteAmount:'900.00',shopAmount:null,profitAmount:null,profitRate:null}})
+ return f
+}
+
+test('low assessment waits for an explicit agreement and records installments against that amount',async()=>{
+ const f=negotiatedFixture();await f.context.load()
+ assert.equal(f.context.confirmedAmount.value,null);assert.equal(f.context.negotiatedAmount.value,'');assert.equal(f.calls.length,0)
+ assert.ok(buttons(f).some(n=>n.children==='确认协商应付'))
+ await f.context.run(f.context.confirmEntry);assert.match(f.context.confirmationError.value,/协商/);assert.equal(f.calls.length,0)
+ f.context.negotiatedAmount.value='750';f.context.negotiationReason.value='合成协商说明';await f.context.run(f.context.saveNegotiatedTarget)
+ assert.equal(f.calls.length,1);assert.equal(f.calls[0].body.amount,'750.00');assert.equal(f.calls[0].body.quotationBasisVersion,4)
+ assert.equal(f.context.confirmedAmount.value,'750.00')
+ f.context.amount.value='500';f.context.number.value='NEG-P1';await f.context.run(f.context.confirmEntry)
+ assert.equal(f.ledger.length,1);assert.equal(f.context.direction.value,'PAY')
+ f.context.amount.value='250.01';f.context.number.value='NEG-EXCESS';await f.context.run(f.context.confirmEntry)
+ assert.equal(f.ledger.length,1);assert.match(f.context.confirmationError.value,/不能超过/)
+ f.context.amount.value='250';f.context.number.value='NEG-P2';await f.context.run(f.context.confirmEntry)
+ assert.equal(f.ledger.length,2);assert.equal(f.context.data.value.flowStage,'COMPLETED')
+})
+
+test('agreement validates the cap, paid balance, reason and stale server version before writing',async()=>{
+ const f=negotiatedFixture();await f.context.load()
+ f.context.negotiatedAmount.value='750';await f.context.run(f.context.saveNegotiatedTarget);assert.match(f.context.confirmationError.value,/说明/)
+ f.context.negotiationReason.value='合成说明';f.context.negotiatedAmount.value='800.01';await f.context.run(f.context.saveNegotiatedTarget);assert.match(f.context.confirmationError.value,/超过/)
+ f.context.negotiatedAmount.value='750';f.set({version:3});await f.context.run(f.context.saveNegotiatedTarget);assert.match(f.context.confirmationError.value,/更新/)
+ f.set({payable:{target:null,net:'760.00',status:'PARTIAL'}});await f.context.run(f.context.saveNegotiatedTarget);assert.match(f.context.confirmationError.value,/低于/)
+ assert.equal(f.calls.length,0)
+})
+
+test('agreement retry retains its idempotency key and a lost response refreshes the saved target',async()=>{
+ for(const failure of ['before','after']){
+  const f=negotiatedFixture();await f.context.load();f.context.negotiatedAmount.value='750';f.context.negotiationReason.value='合成说明'
+  f.failNext('targets',failure);await f.context.run(f.context.saveNegotiatedTarget)
+  assert.equal(f.context.negotiatedAmount.value,'750');await f.context.run(f.context.saveNegotiatedTarget)
+  const writes=f.calls.filter(c=>c.path.endsWith('/targets'))
+  if(failure==='before'){assert.equal(writes.length,2);assert.equal(writes[0].key,writes[1].key)}
+  else {assert.equal(writes.length,1);assert.match(f.context.confirmationError.value,/更新/)}
+  assert.equal(f.context.confirmedAmount.value,'750.00');assert.equal(f.ledger.length,0)
+ }
+})
 
 test('receivable is read only and adopts the final confirmed amount within the explicit receipt action',async()=>{
  const f=fixture();f.set({receivable:{target:'11.00',net:'5.00',status:'PARTIAL'}});await f.context.load()

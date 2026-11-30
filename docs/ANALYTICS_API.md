@@ -16,3 +16,5 @@ details 包含 id、business_no、creator_name、shop_name、completed_at、insu
 ADMIN 可查询所有维度。CUSTOMER_SERVICE 强制只查询本人创建工单，指定其他 creator 或访问 creator 排名返回 403。REPAIR_SHOP、OWNER 均拒绝访问。未认证沿用 401；无效日期、维度、排序和分页返回参数错误。
 
 金额规则和历史兼容以 REQUIREMENTS、DECISIONS 为准。独立历史档案不计入本接口。
+
+2026-11-26 新低核损确认标识为 `ASSESSMENT_NEGOTIATED_PAY_V2`。V43 将其应付来源切换为完成时已保存、关联该确认依据版本及承修派单的协商目标；应收仍采用确认的最终核损金额。盈利为应收减协商应付，缺有效协商目标时列入待核算。其他确认标识及历史无金额快照的工单继续沿用原查询口径。

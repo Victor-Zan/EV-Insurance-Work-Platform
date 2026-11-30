@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -167,6 +168,65 @@ class WorkshopDirectoryPostgresIT {
         postJson(path()+"/dispatch",cs,body,UUID.randomUUID().toString(),409);assertThat(assignments()).isZero();
         db.update("update work_order set deletion_pending=true where id=?",caseId);
         postJson(path()+"/prepare",cs,Map.of("sourceShopId",sourceShop),null,409);assertThat(assignments()).isZero();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"福田区,440304,福华一路,false", "宝安区,440306,壹方城,true"})
+    void pickupCanBeLocatedBeforeAccidentDistrictReviewAndDispatchedAfterIt(String pickupDistrict,String adcode,String address,boolean landmark)throws Exception{
+        long pickupId=db.queryForObject("insert into region(code,name,level,parent_id) values(?,?,3,?) on conflict(code) do update set enabled=true returning id",Long.class,adcode,pickupDistrict,city);
+        db.update("update work_order set accident_region_id=?,accident_address='合成事故路口' where id=?",landmark?null:city,caseId);
+        var before=db.queryForMap("select accident_region_id,accident_address,parking_region_id,parking_address,version from work_order where id=?",caseId);
+        var point=landmark?new MapProvider.Point(23,113):new MapProvider.Point(22.536818,114.055957);
+        var candidate=new MapProvider.AddressCandidate("广东省深圳市"+pickupDistrict+address,point,"广东省","深圳市",pickupDistrict,adcode,landmark?"兴趣点":"道路",landmark?"REQUIRES_CONFIRMATION":"NEEDS_DETAIL",false);
+        if(landmark){
+            doThrow(MapFailure.of("NO_RESULT")).when(provider).resolve(argThat(a->address.equals(a.detail())));
+            when(provider.places(any(),eq(1))).thenReturn(new MapProvider.PlacePage(1,10,false,List.of(candidate)));
+            when(provider.locate(point)).thenReturn(candidate);
+        }else{
+            // Amap returned two identical road-level candidates for this address.
+            doReturn(List.of(candidate,candidate)).when(provider).resolve(argThat(a->address.equals(a.detail())));
+        }
+        String prepare="/api/v1/maps/cases/"+caseId+"/automatic-dispatch";
+        var input=new HashMap<String,Object>(Map.of("address",address,"corrected",true,"districtId",pickupId,"requestKey",UUID.randomUUID()));
+        var pickup=postJson(prepare,cs,input,null,200).path("data");
+        assertThat(pickup.path("parkingRegionId").asLong()).isEqualTo(pickupId);
+        verify(provider).resolve(new MapProvider.Address("深圳市","440300",pickupDistrict,adcode,address));
+        if(landmark){
+            assertThat(pickup.hasNonNull("location")).isFalse();
+            var places=postJson("/api/v1/maps/locations/places",cs,Map.of("districtId",pickupId,"keywords",address,"page",1),null,200).path("data");
+            assertThat(places.path("records").get(0).path("candidate").path("address").asString()).isEqualTo(candidate.address());
+            verify(provider).places(new MapProvider.Address("深圳市","440300",pickupDistrict,adcode,address),1);
+            input.put("point",point);
+            input.put("retry",true);
+            pickup=postJson(prepare,cs,input,null,200).path("data");
+            verify(provider).locate(point);
+        }
+        assertThat(pickup.path("location").path("address").asString()).isEqualTo(candidate.address());
+        assertThat(pickup.path("location").path("point").path("longitude").asDouble()).isEqualTo(point.longitude());
+        assertThat(pickup.path("location").path("point").path("latitude").asDouble()).isEqualTo(point.latitude());
+        assertThat(pickup.path("approximate").asBoolean()).isEqualTo(!landmark);
+        assertThat(pickup.path("message").asString()).contains("事故发生的区县");
+        var target=postJson(path()+"/prepare",cs,Map.of("sourceShopId",sourceShop),null,200).path("data").path("choices").get(0);
+        var dispatch=new HashMap<String,Object>(Map.of("planId",pickup.path("id").asString(),"sourceShopId",sourceShop,"shopLocationToken",target.path("token").asString(),"verified",true));
+        assertThat(postJson(path()+"/dispatch",cs,dispatch,UUID.randomUUID().toString(),409).path("code").asString()).isEqualTo("MAP_ACCIDENT_REGION_REQUIRED");
+        assertThat(assignments()).isZero();
+        assertThat(db.queryForMap("select accident_region_id,accident_address,parking_region_id,parking_address,version from work_order where id=?",caseId)).isEqualTo(before);
+
+        mvc.perform(put("/api/v1/work-orders/"+caseId+"/accident-district").header("Authorization","Bearer "+cs).contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsString(Map.of("expectedVersion",before.get("version"),"regionId",district,"reason","合成事故区县人工复核","confirmed",true))))
+            .andExpect(status().isOk());
+        postJson(path()+"/dispatch",cs,dispatch,UUID.randomUUID().toString(),409);
+        pickup=postJson(prepare,cs,input,null,200).path("data");
+        target=postJson(path()+"/prepare",cs,Map.of("sourceShopId",sourceShop),null,200).path("data").path("choices").get(0);
+        dispatch.put("planId",pickup.path("id").asString());dispatch.put("shopLocationToken",target.path("token").asString());
+        String key=UUID.randomUUID().toString();
+        var done=postJson(path()+"/dispatch",cs,dispatch,key,200).path("data");
+        assertThat(done.path("status").asString()).isEqualTo("PENDING_ACCEPTANCE");
+        assertThat(done.path("accidentRegionId").asLong()).isEqualTo(district);
+        assertThat(done.path("parkingRegionId").asLong()).isEqualTo(pickupId);
+        assertThat(done.path("accidentAddress").asString()).isEqualTo(before.get("accident_address"));
+        postJson(path()+"/dispatch",cs,dispatch,key,200);
+        assertThat(assignments()).isEqualTo(1);
     }
 }
 

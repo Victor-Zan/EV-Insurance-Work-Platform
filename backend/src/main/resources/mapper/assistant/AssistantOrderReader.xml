@@ -107,6 +107,9 @@
           COALESCE(q.authorized, false) AND w.status NOT IN ('CANCELLED', 'COMPLETED', 'CLOSED') authorized,
           receiver.amount receive_target, payee.amount pay_target, net.received, net.paid,
           CASE WHEN q.insurer_confirmed AND q.service_confirmed AND a.id IS NOT NULL
+            AND confirmation.file_snapshot::jsonb #&gt;&gt; '{financialBasis,rule}' = 'ASSESSMENT_NEGOTIATED_PAY_V2'
+            THEN a.amount - payee.amount
+            WHEN q.insurer_confirmed AND q.service_confirmed AND a.id IS NOT NULL
             AND confirmation.file_snapshot::jsonb #&gt;&gt; '{financialBasis,profitAmount}' ~ '^-?[0-9]{1,36}([.][0-9]{1,2})?$'
             THEN (confirmation.file_snapshot::jsonb #&gt;&gt; '{financialBasis,profitAmount}')::numeric(38,2) END profit
         FROM work_order w
@@ -119,7 +122,11 @@
         LEFT JOIN quotation_confirmation confirmation ON confirmation.work_order_id = w.id AND confirmation.kind = 'CUSTOMER_SERVICE'
           AND confirmation.basis_version = q.basis_version AND confirmation.assessment_id = a.id
         LEFT JOIN LATERAL (SELECT amount FROM funds_target WHERE work_order_id = w.id AND direction = 'RECEIVE' ORDER BY id DESC LIMIT 1) receiver ON true
-        LEFT JOIN LATERAL (SELECT amount FROM funds_target WHERE work_order_id = w.id AND direction = 'PAY' ORDER BY id DESC LIMIT 1) payee ON true
+        LEFT JOIN LATERAL (SELECT amount FROM funds_target WHERE work_order_id = w.id AND direction = 'PAY'
+          AND (coalesce(confirmation.file_snapshot::jsonb #&gt;&gt; '{financialBasis,rule}', '') &lt;&gt; 'ASSESSMENT_NEGOTIATED_PAY_V2'
+            OR (quotation_basis_version = q.basis_version AND shop_id = assignment.shop_id
+              AND assignment_version = assignment.assignment_version AND amount &lt;= a.amount))
+          ORDER BY id DESC LIMIT 1) payee ON true
         CROSS JOIN LATERAL (SELECT <include refid="netAmounts"/> FROM funds_entry e
           WHERE e.work_order_id = w.id AND <include refid="notReversed"/>) net
         WHERE w.business_no = #{number}

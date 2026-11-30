@@ -140,3 +140,7 @@ GET /maps/locations/budget增加operations（operation/total/used/reserved/remai
 ## 2026-11-29 自动派单地标候选
 
 自动派单 Result 增加可空的 parkingRegionId，表示服务端已核验的接车区县；区域未确定、已过期或服务重启后为空。前端在 NEEDS_REVIEW 且无 location 时允许明确调用原 POST /maps/locations/places（districtId、keywords、page），一页10条，不自动搜索或翻页。选择候选后以 point 和 retry=true 调用原自动派单接口，沿既有逆地理核验验证行政区与有效坐标，再计算道路推荐；不直接把 POI 标为已确认位置或写入工单。原有权限、调用预算、幂等、过期及最终派单校验不变。
+
+## 2026-11-30 接车地址独立定位
+
+POST /maps/cases/{caseId}/automatic-dispatch 接受 3–200 字的接车地址。显式更正时，districtId 是接车区县，单独校验。若事故区县待核对，接口仍可返回接车 location 和 parkingRegionId，状态为 NEEDS_REVIEW；未通过事故区县校验时不可提交派单。补齐事故区县会更新工单版本，须按新版工单重新核验接车位置。POST /maps/locations/places 接受 3–80 字的关键词，行政校验和候选选择流程沿用原规则。

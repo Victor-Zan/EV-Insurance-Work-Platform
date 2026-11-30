@@ -4,6 +4,12 @@
 
 ## 资金（/funds/cases/{id}）
 
+2026-11-26 补充，新低核损确认使用 `ASSESSMENT_NEGOTIATED_PAY_V2`。核损确认时的 `financialBasis.shopAmount`、`profitAmount`、`profitRate` 为 null，并提供 `insuranceAmount`、`reviewedQuoteAmount` 和 `basisVersion`。工作人员 GET 资金状态返回有效 `financialBasis`，协商前金额保持 null，保存应付后计算应付、盈利和利润率。网点及车主无权读取该内部金额依据。
+
+工作人员在保险到账已确认的网点结算阶段调用 POST `/targets`，提交 `direction=PAY`、协商金额、协商原因，以及 `quotationBasisVersion` 对应当前确认依据。金额沿用非负、最多两位小数规则，须不超过最终核损且不低于累计有效付款。缺失或过期的确认依据版本返回 409。有效目标按当前确认依据版本读取，历史目标继续留存。该规则只用于新标识的确认，既有已确认工单沿用原口径。当前工作人员包括 ADMIN 和 CUSTOMER_SERVICE，沿用工单负责人、冻结及状态检查。
+
+新低核损工单的分笔登记、资金导入和最终结算确认仍统一校验有效协商目标和累计上限。确认零额应付时不创建零额付款流水。目标、流水与确认继续使用既有版本和幂等机制。
+
 | 方法/路径 | 输入与效果 |
 | --- | --- |
 | GET / | 当前version、目标、净流水、独立资金状态；网点只有本次派单PAY |

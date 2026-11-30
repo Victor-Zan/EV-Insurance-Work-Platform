@@ -4,6 +4,7 @@ import {ElMessageBox} from 'element-plus'
 import {httpClient,currentUser} from '@/shared/http/client'
 import {ApiError} from '@/shared/http/create-client'
 import AmapLocationMap from '../materials/AmapLocationMap.vue'
+import AccidentDistrictReview from './AccidentDistrictReview.vue'
 import DirectoryDispatchPanel from './DirectoryDispatchPanel.vue'
 import {mapStatus} from '../materials/map-recommendation'
 import type {WorkOrder} from './work-orders'
@@ -44,7 +45,7 @@ async function loadRegions(){
     regions.value=loaded.filter(row=>row.province==='广东省')
     const current=regions.value.find(row=>row.id===districtId.value)
     if(current)city.value=current.city
-    else if(!city.value)inferRegion()
+    else{districtId.value=undefined;if(!city.value)inferRegion()}
     return
    }
    if(!result.records.length)throw new Error('区域资料未完整加载，请重试')
@@ -62,14 +63,17 @@ function stripRegionPrefix(){
 function changeCity(value:string){stripRegionPrefix();city.value=value;districtId.value=undefined;point.value=undefined;editing.value=true;invalidate()}
 function changeDistrict(value:string){stripRegionPrefix();districtId.value=value?Number(value):undefined;point.value=undefined;editing.value=true;invalidate();queuePickup()}
 const busy=ref(false),submitting=ref(false),editing=ref(false),error=ref(''),now=ref(Date.now()),requestKey=ref<string>(crypto.randomUUID())
+const validAddress=computed(()=>address.value.trim().length>=3)
 const catalog=ref<{page:number;size:number;total:number;records:Shop[]}>({page:1,size:20,total:0,records:[]})
 const visibleShops=computed(()=>plan.value?.recommendation?.shops??catalog.value)
 const comparisonUrl=(id:string)=>`/maps/${plan.value?.simulation?'simulation-recommendations':'recommendations'}/${id}`
 async function loadCatalog(page=1){if(!props.simulationDestinations)return;try{catalog.value=(await httpClient.get('/maps/simulation-shops',{params:{page,size:20}})).data.data}catch(e){error.value=e instanceof Error?e.message:'模拟网点列表读取失败'}}
 function chooseFromMap(id:number){const shop=visibleShops.value.records.find(s=>s.shopId===id);if(shop)choose(shop)}
 const expired=computed(()=>Boolean(plan.value&&new Date(plan.value.expiresAt).getTime()<=now.value))
+const pickupPending=computed(()=>editing.value&&validAddress.value&&(!city.value||Boolean(districtId.value))&&!error.value&&(!plan.value||plan.value.status==='RUNNING'))
+const accidentReady=computed(()=>regions.value.some(row=>row.id===props.order.accidentRegionId)&&(!plan.value?.location||Boolean(plan.value.accidentRegion)))
 const places=ref<{page:number;hasMore:boolean;records:PlaceChoice[]}>(),placeBusy=ref(false),placeError=ref('')
-const canSearchPlaces=computed(()=>!busy.value&&!submitting.value&&!expired.value&&plan.value?.status==='NEEDS_REVIEW'&&!plan.value.location&&Boolean(plan.value.parkingRegionId)&&address.value.trim().length>=4&&address.value.trim().length<=80)
+const canSearchPlaces=computed(()=>!busy.value&&!submitting.value&&!expired.value&&plan.value?.status==='NEEDS_REVIEW'&&!plan.value.location&&Boolean(plan.value.parkingRegionId)&&validAddress.value&&address.value.trim().length<=80)
 function clearPlaces(){places.value=undefined;placeError.value='';placeBusy.value=false}
 async function searchPlaces(page=1){
  if(!canSearchPlaces.value||placeBusy.value||page<1||page>20)return
@@ -98,7 +102,7 @@ function startComposition(){composing=true;clearTimeout(pickupTimer)}
 function finishComposition(value:string){composing=false;changeAddress(value)}
 function queuePickup(){
  clearTimeout(pickupTimer)
- if(composing||submitting.value||address.value.trim().length<4||city.value&&!districtId.value)return
+ if(composing||submitting.value||!validAddress.value||city.value&&!districtId.value)return
  pickupTimer=setTimeout(()=>void prepare(true),900)
 }
 function choose(shop:Shop){if(busy.value||expired.value||shop.status!=='READY'||shop.metres==null)return;selected.value=shop.shopId;selectedShop.value=shop;persist()}
@@ -130,7 +134,7 @@ async function poll(id:string,requestGeneration:number){
 }
 async function prepare(retry=false){
  clearTimeout(pickupTimer)
- if(composing||submitting.value||address.value.trim().length<4)return
+ if(composing||busy.value||submitting.value||!validAddress.value)return
  if(city.value&&!districtId.value){error.value='请选择接车区县';return}
  const identity=JSON.stringify([props.order.version,address.value.trim(),corrected.value,districtId.value,point.value])
  if(!retry&&lastSubmitted===identity)return
@@ -166,8 +170,8 @@ async function dispatch(confirmPossibleDuplicate=false,duplicateReason:string|nu
   }else error.value=e instanceof Error?e.message:'派单结果未确认，请刷新案件核对后重试'
  }finally{submitting.value=false}
 }
-watch(()=>props.order.version,()=>{clearTimeout(pickupTimer);generation++;clearPlaces();clearTimeout(pollTimer);plan.value=undefined;selected.value=undefined;selectedShop.value=undefined;lastSubmitted='';requestKey.value=crypto.randomUUID();if(!editing.value){address.value=initialAddress();districtId.value=initialDistrict();city.value=regions.value.find(row=>row.id===districtId.value)?.city??''}restore();if(!editing.value&&address.value.trim().length>=4)void prepare()})
-onMounted(async()=>{restore();void loadCatalog();editing.value=!address.value;clockTimer=setInterval(()=>{now.value=Date.now()},1000);await loadRegions();if(!disposed&&address.value.trim().length>=4){if(editing.value)queuePickup();else void prepare()}})
+watch(()=>props.order.version,()=>{clearTimeout(pickupTimer);generation++;clearPlaces();clearTimeout(pollTimer);busy.value=false;plan.value=undefined;selected.value=undefined;selectedShop.value=undefined;lastSubmitted='';requestKey.value=crypto.randomUUID();if(!editing.value){address.value=initialAddress();const initial=regions.value.find(row=>row.id===initialDistrict());districtId.value=initial?.id;city.value=initial?.city??'';if(!initial)inferRegion()}restore();if(!editing.value&&validAddress.value)void prepare()})
+onMounted(async()=>{restore();void loadCatalog();editing.value=!address.value;clockTimer=setInterval(()=>{now.value=Date.now()},1000);await loadRegions();if(!disposed&&validAddress.value){if(editing.value)queuePickup();else void prepare()}})
 onUnmounted(()=>{disposed=true;generation++;clearTimeout(pollTimer);clearInterval(clockTimer);clearTimeout(pickupTimer)})
 </script>
 
@@ -180,11 +184,12 @@ onUnmounted(()=>{disposed=true;generation++;clearTimeout(pollTimer);clearInterva
     <label>城市<select :value="city" :disabled="submitting||regionLoading" aria-label="接车城市" @change="changeCity(($event.target as HTMLSelectElement).value)"><option value="">请选择城市</option><option v-for="item in cities" :key="item" :value="item">{{ item }}</option></select></label>
     <label>区县<select :value="districtId??''" :disabled="submitting||regionLoading||!city" aria-label="接车区县" @change="changeDistrict(($event.target as HTMLSelectElement).value)"><option value="">请选择区县</option><option v-for="item in districts" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
     <label class="pickup-address" for="automatic-pickup">接车地址<input id="automatic-pickup" :value="address" :disabled="submitting" maxlength="200" placeholder="输入接车道路、门牌或地标" @input="changeAddress(($event.target as HTMLInputElement).value)" @compositionstart="startComposition" @compositionend="finishComposition(($event.target as HTMLInputElement).value)"></label>
-    <button class="dispatch-confirm" type="submit" :disabled="busy||submitting||address.trim().length<4">{{ busy?'正在定位…':'搜索位置' }}</button>
+    <button class="dispatch-confirm" type="submit" :disabled="busy||submitting||!validAddress">{{ busy?'正在定位…':'搜索位置' }}</button>
    </form>
    <p v-if="regionError" class="failure" role="alert">{{ regionError }} <button type="button" @click="loadRegions">重试读取区域</button></p>
    <button v-if="point" class="dispatch-confirm map-point-action" type="button" :disabled="busy||submitting" @click="prepare(true)">使用所选接车点重新推荐</button>
   </section>
+  <p v-if="plan?.location&&!expired" class="notice ready" role="status">{{ plan.approximate?'路段估算位置':'已核验接车位置' }}：{{ plan.location.address }}</p>
   <p v-if="!simulationDestinations&&!plan?.location&&plan?.message" class="notice" role="status">接车位置尚未就绪：{{ plan.message }}</p>
   <section v-if="plan?.status==='NEEDS_REVIEW'&&!plan.location&&plan.parkingRegionId&&!expired" class="landmark-search" aria-label="地标候选核对">
    <p>大厦、园区等简称可能对应多个地点。可在{{ plan.parkingRegion }}搜索候选，核对具体建筑与入口后选择。</p>
@@ -196,15 +201,16 @@ onUnmounted(()=>{disposed=true;generation++;clearTimeout(pollTimer);clearInterva
    <nav v-if="places&&(places.page>1||places.hasMore)" aria-label="地标候选分页"><button type="button" :disabled="!canSearchPlaces||placeBusy||places.page<=1" @click="searchPlaces(places.page-1)">上一页</button><span>第{{ places.page }}页</span><button type="button" :disabled="!canSearchPlaces||placeBusy||!places.hasMore" @click="searchPlaces(places.page+1)">下一页</button></nav>
   </section>
   <p v-if="error" class="failure" role="alert">{{ error }}</p>
-  <button class="dispatch-confirm" v-if="!simulationDestinations&&(error||expired||plan&&['NEEDS_REVIEW','PARTIAL','EXPIRED'].includes(plan.status))" type="button" :disabled="busy||submitting||address.trim().length<4" @click="prepare(true)">重新定位接车位置</button>
-  <DirectoryDispatchPanel v-if="!simulationDestinations" :case-id="caseId" :order="order" :plan-id="plan?.id" :pickup-pending="editing&&!plan?.location" :pickup-address="plan?.location?.address||address" :pickup-ready="Boolean(plan?.location)&&!expired&&!busy" :accident-ready="Boolean(order.accidentRegionId)" :disabled="busy||submitting" @changed="emit('changed',$event)" @relocate="prepare(true)"/>
+  <button class="dispatch-confirm" v-if="!simulationDestinations&&(error||expired||!plan?.location&&plan?.status==='NEEDS_REVIEW')" type="button" :disabled="busy||submitting||!validAddress" @click="prepare(true)">重新定位接车位置</button>
+  <AccidentDistrictReview v-if="simulationDestinations&&plan?.location&&!accidentReady" :order="order" required @changed="emit('changed')"/>
+  <DirectoryDispatchPanel v-if="!simulationDestinations" :case-id="caseId" :order="order" :plan-id="plan?.id" :pickup-pending="pickupPending" :pickup-address="plan?.location?.address||address" :pickup-ready="Boolean(plan?.location)&&!expired&&!busy" :accident-ready="accidentReady" :disabled="busy||submitting" @changed="emit('changed',$event)" @relocate="prepare(true)"/>
   <details :open="simulationDestinations"><summary>已合作网点道路推荐（可选）</summary>
   <section class="shop-catalog" aria-label="已导入网点与接车地点距离"><header><h4>{{ simulationDestinations?'已导入模拟维修网点':'本次合作维修网点' }}</h4><small>{{ visibleShops.total }} 家 · {{ plan?.approximate?'按粗略位置估算':'驾车道路距离' }}</small></header><p v-if="!visibleShops.records.length" class="comparison-scope">{{ busy?'正在计算网点距离…':'尚无可展示网点，请核对服务配置或点击重新计算。' }}</p><div class="shop-choices"><button v-for="(shop,index) in visibleShops.records" :key="shop.shopId" type="button" :disabled="busy||submitting||expired||shop.status!=='READY'||shop.metres==null" :aria-pressed="selected===shop.shopId" @click="choose(shop)"><span><strong>{{ (visibleShops.page-1)*visibleShops.size+index+1 }}. {{ shop.name }}</strong><small>{{ shop.address }}</small><small>{{ selected===shop.shopId?'已选择 · ':'' }}{{ mapStatus(shop.status) }}</small></span><b>{{ shop.metres==null?(shop.status==='NOT_CALCULATED'?'待计算':'距离未知'):(shop.metres/1000).toFixed(2)+' km' }}</b></button><nav v-if="visibleShops.total>visibleShops.size" aria-label="候选网点分页"><button :disabled="busy||visibleShops.page<=1" @click="resultPage(visibleShops.page-1)">上一页</button><span>第{{ visibleShops.page }}页 · 共{{ visibleShops.total }}家</span><button :disabled="busy||visibleShops.page*visibleShops.size>=visibleShops.total" @click="resultPage(visibleShops.page+1)">下一页</button></nav></div></section>
   <p v-if="plan?.message&&!busy" class="notice" :class="{ready:plan.status==='READY'}" role="status">{{ plan.message }}</p>
   <p v-if="busy" class="notice" role="status">正在复核省市区、定位精度和网点资格，再按接车位置到网点的驾车道路距离比较。请稍候。</p>
   <article v-if="selectedShop" class="recommended"><span class="eyebrow">{{ selected!==plan?.selectedShopId?'当前手动选择':plan?.approximate?'按粗略位置推荐':plan?.status==='READY'?'道路距离最近的网点':'人工核对选择' }}</span><div><h4>{{ selectedShop.name }}</h4><strong>{{ selectedShop.metres==null?'距离未知':(selectedShop.metres/1000).toFixed(2)+' km' }}</strong></div><p>{{ selectedShop.address }}</p><small>驾车道路距离 · 接车位置 → 网点</small></article>
   <p v-if="plan?.recommendation" class="comparison-scope">比较范围：{{ plan.recommendation.scope||'事故区县服务资格内的广东合作网点' }}。本次进入道路计算 {{ plan.recommendation.shops.total }} 家；资料缺失与计算失败时不会认定全体最近。</p>
-  <div class="final-action"><button v-if="error||expired||plan&&['NEEDS_REVIEW','PARTIAL','EXPIRED'].includes(plan.status)" type="button" :disabled="busy||submitting||address.trim().length<4" @click="prepare(true)">重新定位并计算</button><button class="primary dispatch-confirm" type="button" :disabled="!canDispatch" @click="dispatch()">{{ submitting?'正在派单…':'核对位置和网点并派单' }}</button></div>
+  <div class="final-action"><button v-if="error||expired||plan&&['NEEDS_REVIEW','PARTIAL','EXPIRED'].includes(plan.status)" type="button" :disabled="busy||submitting||!validAddress" @click="prepare(true)">重新定位并计算</button><button class="primary dispatch-confirm" type="button" :disabled="!canDispatch" @click="dispatch()">{{ submitting?'正在派单…':'核对位置和网点并派单' }}</button></div>
 
   </details>
   <footer><p>最终确认才保存必要位置并派单。推荐失效后需明确重算；系统不会自动派单或自动改派。</p><button type="button" :disabled="busy||submitting" @click="emit('manual')">异常处理／使用人工派单</button></footer>

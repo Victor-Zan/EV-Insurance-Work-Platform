@@ -2,7 +2,7 @@
 import {computed,onMounted,ref} from 'vue'
 import {httpClient} from '@/shared/http/client'
 import {workOrderApi,type WorkOrder} from './work-orders'
-const props=defineProps<{order:WorkOrder}>()
+const props=defineProps<{order:WorkOrder;required?:boolean}>()
 const emit=defineEmits<{changed:[];pending:[value:boolean]}>(),api=workOrderApi(httpClient)
 interface District {id:number;province:string;city:string;name:string;fullName:string}
 const rows=ref<District[]>([]),province=ref(''),city=ref(''),selected=ref(''),reason=ref('')
@@ -51,8 +51,8 @@ onMounted(loadRegions)
 <template>
  <section class="accident-review" aria-label="事故区县人工核对">
   <h3>事故区县</h3>
-  <p>当前：{{ currentName||(order.accidentRegionId?'已登记（区县ID '+order.accidentRegionId+'）':'缺失，请人工核实并补全') }}</p>
-  <details :open="!order.accidentRegionId">
+  <p>当前：{{ currentName||(!required&&order.accidentRegionId?'已登记（区县ID '+order.accidentRegionId+'）':'缺少可用区县，请人工核实并补全') }}</p>
+  <details :open="required||!order.accidentRegionId">
    <summary>人工核对或更正事故区县</summary>
    <p>依次选择实际事故发生的省份、城市和区县，无需输入编码。选择不会自动保存，也不会读取停车位置来代填。</p>
    <p v-if="loading" role="status">正在读取省、市、区县资料…</p>

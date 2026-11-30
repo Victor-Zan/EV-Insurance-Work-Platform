@@ -92,7 +92,7 @@ onMounted(async()=>{startReceiptPolling();await run(load)});onDeactivated(stopRe
   <h3>核损信息</h3>
   <label for="final-assessment-amount">最终核损金额（元）<input id="final-assessment-amount" ref="amountInput" v-model="assessment" :disabled="readonly||!cs||busy" inputmode="decimal" autocomplete="off" placeholder="请输入最终核损金额" @input="dirty=true"/></label>
   <p v-if="data.assessment">已录入 {{ data.assessment.amount }} 元</p>
-  <p v-if="data.formalQuote">网点应付按核对后的未加价合计 <strong>{{ data.formalQuote.originalTotal }} 元</strong> 计算。</p>
+  <p v-if="data.formalQuote">核对后的未加价合计为 <strong>{{ data.formalQuote.originalTotal }} 元</strong>。最终核损不低于该金额时，按此金额计算网点应付；低于时，在资金结算阶段填写协商应付，最高为最终核损金额。</p>
   <p>确认后，本次最终核损金额作为最终价格和保险应收。</p>
 </section>
 <details v-if="!readonly&&cs&&data.formalQuote&&['WAITING_INSURER_ASSESSMENT','WAITING_REPAIR_AUTHORIZATION'].includes(data.status)"><summary>修正资料</summary><p>修正后原确认失效，需重新确认。</p><button :disabled="busy" @click="correction='QUOTE_REVIEW'">修正报价</button><button :disabled="busy" @click="correction='INSURER_ASSESSMENT'">修正核损</button><button v-if="correction" @click="correction=''">取消修正</button></details><RecognitionSource v-if="data.assessment?.lossFileId" :case-id="caseId" :business-id="data.assessment.id"/><section v-if="authorizing" data-reading="授权条件"><h3>授权条件</h3><ul class="gate-list"><li v-for="item in [{key:'finalAssessmentAmountRecorded',name:'最终核损金额'},{key:'insurerConfirmationRecorded',name:'保险公司确认'},{key:'customerServiceConfirmationRecorded',name:'客服确认'}]" :key="item.key"><span>{{ item.name }}</span><strong :class="data.gate[item.key as keyof typeof data.gate]?'complete':'missing'">{{ data.gate[item.key as keyof typeof data.gate]?'已满足':'待办理' }}</strong></li></ul><p v-if="data.authorized">等待网点开始维修。</p></section>

@@ -99,7 +99,8 @@ onUnmounted(()=>{disposed=true;generation++;searchGeneration++;distanceGeneratio
  <section class="directory-dispatch" aria-label="深圳候选网点选择与派单" :aria-busy="busy||loading">
   <header><div><h4>深圳候选维修网点</h4><p>云端已导入 {{ total }} 家匹配门店。包含待核验、停用资料；选店后确认实际维修能力和承接意愿，仅为本案登记，不会批量启用。</p></div></header>
   <form class="search" @submit.prevent="search()"><label>搜索网点<input v-model="query" maxlength="100" placeholder="门店名称、区县、地址或公开电话" :disabled="busy"></label><button type="submit" :disabled="busy||loading||pickupPending">{{ loading?'正在读取…':'搜索网点' }}</button></form>
-  <p v-if="!accidentReady" role="status">请先在本页上方核实并保存事故区县，再确认派单；仍可浏览和核对门店。</p>
+  <p v-if="!accidentReady" role="status">确认派单前请核实并保存事故实际发生的区县。</p>
+  <AccidentDistrictReview v-if="!accidentReady&&order" :order="order" required @changed="emit('changed')"/>
   <p v-if="!pickupReady" role="status">请先完成上方接车位置定位；候选门店不受合作网点数量为零的限制。</p>
   <p v-if="comparison&&(comparison.pickupAddress||pickupAddress)&&!pickupPending" class="pickup-origin">测距起点：{{ comparison.pickupAddress||pickupAddress }}</p>
   <div class="distance-progress" role="status"><span v-if="pickupPending">接车地点已更改，等待新位置定位完成…</span><span v-else-if="comparison&&comparison.processed<comparison.total">{{ comparison.status==='BLOCKED'||distanceError?'测距已暂停':'正在测距' }} {{ comparison.processed }} / {{ comparison.total }} · 已测距离由近到远</span><span v-else-if="comparison">按接车地点驾车距离由近到远 · {{ comparison.processed }} / {{ comparison.total }} 家已处理</span><span v-else-if="distanceLoading">正在准备道路测距…</span><span v-else>接车地点定位后自动按驾车距离排序</span></div>
@@ -117,7 +118,6 @@ onUnmounted(()=>{disposed=true;generation++;searchGeneration++;distanceGeneratio
     <label v-for="choice in choices" :key="choice.token" class="location-choice"><input v-model="token" type="radio" :value="choice.token" :disabled="busy||choice.candidate.mock||choice.candidate.status!=='REQUIRES_CONFIRMATION'">{{ choice.candidate.address }}</label>
    </section>
    <section v-if="blockingReasons.length" class="blocked" aria-label="派单尚缺条件" role="status"><strong>暂不能派单：</strong><ul><li v-for="reason in blockingReasons" :key="reason">{{ reason }}</li></ul><button v-if="!pickupReady||!planId" class="dispatch-confirm" type="button" :disabled="busy||disabled" @click="emit('relocate')">重新定位接车位置</button></section>
-   <AccidentDistrictReview v-if="!accidentReady&&order" :order="order" @changed="emit('changed')"/>
    <p class="dispatch-consent">点击“确认派单”即确认门店信息准确、能维修本案车辆并愿意接单。仅为本案登记；门店账号仍需邀请开通。</p>
    <button class="primary dispatch-confirm" type="button" :disabled="!canDispatch" @click="dispatch()">{{ busy?'处理中…':'确认派单' }}</button>
   </article>

@@ -12,6 +12,7 @@ import com.evinsurance.platform.quotation.application.QuotationService;
 import com.evinsurance.platform.foundation.web.TraceContext;
 import java.util.*;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.nio.charset.StandardCharsets;
 import java.util.function.Supplier;
@@ -41,9 +42,31 @@ public class FundsService {
     private void requireConfirmedTarget(UUID id,String direction,BigDecimal target){
         var basis=quotations.financialBasis(id);
         if(basis==null)return;
+        if(direction.equals("PAY")&&negotiatedPay(basis)){
+            var limit=FundsMoney.parse(basis.path("insuranceAmount"),false);
+            if(target==null||target.compareTo(limit)>0)
+                throw ApiException.conflict("FUNDS_NEGOTIATED_LIMIT","请填写协商后的网点应付，金额不得超过最终核损金额");
+            return;
+        }
         var amount=FundsMoney.parse(basis.path(direction.equals("PAY")?"shopAmount":"insuranceAmount"),false);
         if(target==null||target.compareTo(amount)!=0)
             throw ApiException.conflict("FUNDS_QUOTE_TARGET_CHANGED","请按当前确认依据核对保险应收和网点应付金额");
+    }
+    private boolean negotiatedPay(JsonNode basis){
+        return basis!=null&&QuotationService.NEGOTIATED_PAY_RULE.equals(basis.path("rule").asText());
+    }
+    private JsonNode financialBasis(UUID id){
+        var saved=quotations.financialBasis(id);
+        if(!negotiatedPay(saved))return saved;
+        ObjectNode result=(ObjectNode)saved.deepCopy();
+        var payable=target(id,"PAY");
+        if(payable!=null&&currentPay(id)){
+            var insurance=FundsMoney.parse(saved.path("insuranceAmount"),false);
+            var profit=insurance.subtract(payable);
+            result.put("shopAmount",payable.toPlainString()).put("profitAmount",profit.toPlainString());
+            if(insurance.signum()!=0)result.put("profitRate",profit.movePointRight(2).divide(insurance,2,RoundingMode.HALF_UP).toPlainString());
+        }
+        return result;
     }
     private String basis(UUID id,String dir){
         var target=mapper.target(id,dir);var receive=dir.equals("PAY")?mapper.confirmation(id,"RECEIVE"):null;
@@ -91,9 +114,11 @@ public class FundsService {
         Long shop=null;Integer assignment=null;if(!access.staff(actor)){var current=orders.activeAssignment(id);shop=actor.shopId();assignment=current.getAssignmentVersion();if(payable!=null&&(!Objects.equals(shop,((Number)payable.get("shop_id")).longValue())||!Objects.equals(assignment,((Number)payable.get("assignment_version")).intValue())))amount=null;}
         var paid=mapper.net(id,"PAY",shop,assignment).setScale(2);out.set("payable",directionView(amount,paid));
         if(access.staff(actor)){
+            var financial=financialBasis(id);
+            if(financial!=null)out.set("financialBasis",financial);
             var receivable=target(id,"RECEIVE");var received=net(id,"RECEIVE");var current=orders.activeAssignment(id);boolean mutable=!"CANCELLED".equals(order.getStatus());
             boolean currentPay=current!=null&&payable!=null&&Objects.equals(current.getShopId(),((Number)payable.get("shop_id")).longValue())&&current.getAssignmentVersion()==((Number)payable.get("assignment_version")).intValue();
-            out.put("canSetPayTarget",mutable&&current!=null&&"ACCEPTED".equals(current.getStatus()));
+            out.put("canSetPayTarget",mutable&&current!=null&&"ACCEPTED".equals(current.getStatus())&&(!negotiatedPay(financial)||canPay(order)));
             out.put("canRecordReceive",mutable&&(!mapper.staged(id)||"WAITING_INSURER_PAYMENT".equals(order.getStatus()))&&receivable!=null&&receivable.compareTo(received)>0);
             out.put("canRecordPay",mutable&&canPay(order)&&currentPay&&amount!=null&&amount.compareTo(paid)>0&&"SETTLED".equals(FundsMoney.status(receivable,received)));
             out.put("flowStage",order.getStatus()).put("stagedFlow",mapper.staged(id)).put("receiveConfirmed",confirmed(id,"RECEIVE")).put("payConfirmed",confirmed(id,"PAY")).put("canConfirmReceive",canConfirm(order,"RECEIVE")).put("canConfirmPay",canConfirm(order,"PAY"));
@@ -125,10 +150,18 @@ public class FundsService {
             expected(id,request.expectedVersion());if("CANCELLED".equals(order.getStatus()))throw ApiException.conflict("FUNDS_READ_ONLY","Cancelled targets are read-only");String dir=direction(request.direction());
             BigDecimal amount=request.amount()==null||request.amount().isNull()?null:FundsMoney.parse(request.amount(),false);BigDecimal net=net(id,dir);
             requireConfirmedTarget(id,dir,amount);
+            var financial=quotations.financialBasis(id);
+            Integer quotationBasis=null;
+            if(dir.equals("PAY")&&negotiatedPay(financial)){
+                if(!canPay(order))throw ApiException.conflict("FUNDS_SEQUENCE_REQUIRED","请在保险到账确认后的网点结算步骤填写协商应付");
+                quotationBasis=financial.path("basisVersion").asInt();
+                if(!Objects.equals(request.quotationBasisVersion(),quotationBasis))
+                    throw ApiException.conflict("FUNDS_QUOTE_TARGET_CHANGED","核损确认依据已变化，请刷新后重新协商并确认应付");
+            }
             if((amount==null&&(dir.equals("RECEIVE")||net.signum()!=0))||(amount!=null&&amount.compareTo(net)<0))throw ApiException.conflict("FUNDS_TARGET_CONFLICT","Reverse historical entries before reducing below net or clearing a paid target");
             var assignment=orders.activeAssignment(id);if(dir.equals("PAY")&&(assignment==null||!"ACCEPTED".equals(assignment.getStatus())))throw ApiException.conflict("FUNDS_ASSIGNMENT_REQUIRED","Payable requires a current accepted shop");
-            mapper.targetSave(id,dir,amount,dir.equals("PAY")?assignment.getShopId():null,dir.equals("PAY")?assignment.getAssignmentVersion():null,text(request.reason(),"Target version reason",2000,true),CurrentUser.require().id());advance(id);refreshStage(order);
-            audit.record(CurrentUser.require(),AuditService.Action.FUNDS_TARGET,"WORK_ORDER",id,"Manual "+dir+" target version appended");return view(order);
+            mapper.targetSave(id,dir,amount,dir.equals("PAY")?assignment.getShopId():null,dir.equals("PAY")?assignment.getAssignmentVersion():null,text(request.reason(),"Target version reason",2000,true),CurrentUser.require().id(),quotationBasis);advance(id);refreshStage(order);
+            audit.record(CurrentUser.require(),AuditService.Action.FUNDS_TARGET,"WORK_ORDER",id,"Manual "+dir+" target version appended"+(quotationBasis==null?"":"; negotiated="+amount.toPlainString()+"; quotationBasis="+quotationBasis));return view(order);
         });
     }
     @Transactional public JsonNode record(UUID id,FundsRequests.Entry request,String key){

@@ -11,7 +11,7 @@ import org.springframework.http.*;
 public class FundsController {
     private final FundsService service;public FundsController(FundsService service){this.service=service;}
     @GetMapping @Operation(summary="独立资金状态；车主拒绝，网点仅本次派单结算") public ApiResponse<JsonNode> get(@PathVariable UUID id){return ApiResponse.success(service.get(id));}
-    @PostMapping("/targets") public ApiResponse<JsonNode> target(@PathVariable UUID id,@RequestHeader("Idempotency-Key") String key,@RequestBody FundsRequests.Target body){return ApiResponse.success(service.setTarget(id,body,key));}
+    @PostMapping("/targets") @Operation(summary="保存应收/应付版本；新低核损工单在结算阶段填写协商应付",description="协商应付须携带当前 quotationBasisVersion，金额不得超过最终核损或低于累计有效结算；保留原因、幂等与审计。") public ApiResponse<JsonNode> target(@PathVariable UUID id,@RequestHeader("Idempotency-Key") String key,@RequestBody FundsRequests.Target body){return ApiResponse.success(service.setTarget(id,body,key));}
     @PostMapping("/entries") public ApiResponse<JsonNode> entry(@PathVariable UUID id,@RequestHeader("Idempotency-Key") String key,@RequestBody FundsRequests.Entry body){return ApiResponse.success(service.record(id,body,key));}
     @PostMapping("/confirmations") @Operation(summary="管理员/客服按到账、结算顺序确认；两步完成后结案") public ApiResponse<JsonNode> confirm(@PathVariable UUID id,@RequestHeader("Idempotency-Key") String key,@RequestBody FundsRequests.Confirmation body){return ApiResponse.success(service.confirm(id,body,key));}
     @PostMapping("/entries/{entry}/reverse") public ApiResponse<JsonNode> reverse(@PathVariable UUID id,@PathVariable UUID entry,@RequestHeader("Idempotency-Key") String key,@RequestBody FundsRequests.Reversal body){return ApiResponse.success(service.reverse(id,entry,body,key));}

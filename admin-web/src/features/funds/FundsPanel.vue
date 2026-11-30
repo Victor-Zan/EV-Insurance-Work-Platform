@@ -8,7 +8,7 @@ import {currentUser,httpClient} from '@/shared/http/client'
 import FundsImportPanel from './FundsImportPanel.vue'
 import type {QuoteCase} from '../quotation/quotation'
 interface Direction {target:string|null;net:string;status:string}
-interface Funds {stagedFlow:boolean;flowStage:string;receiveConfirmed:boolean;payConfirmed:boolean;canConfirmReceive:boolean;canConfirmPay:boolean;canRecordReceive:boolean;canRecordPay:boolean;canSetPayTarget:boolean;caseId:string;version:number;currency:string;receivable?:Direction;payable:Direction}
+interface Funds {stagedFlow:boolean;flowStage:string;receiveConfirmed:boolean;payConfirmed:boolean;canConfirmReceive:boolean;canConfirmPay:boolean;canRecordReceive:boolean;canRecordPay:boolean;canSetPayTarget:boolean;caseId:string;version:number;currency:string;receivable?:Direction;payable:Direction;financialBasis?:QuoteCase['financialBasis']}
 interface Target {id:number;direction:string;amount:string|null;reason:string;createdAt:string;actorId:number}
 interface Entry {id:string;direction:string;amount:string;occurredAt:string;reversed:boolean;transactionNo?:string;note?:string}
 const emit=defineEmits<{changed:[]}>()
@@ -16,6 +16,8 @@ const props=defineProps<{caseId:string;readonly?:boolean;refreshToken?:number}>(
 const data=ref<Funds>(),entries=ref<Entry[]>([]),total=ref(0),page=ref(1),busy=ref(false),message=ref(''),amount=ref(''),number=ref(''),time=ref(chinaBusinessTime()),note=ref(''),pending=ref<{body:string;key:string}>()
 const noteOpen=ref(false)
 const confirmedAmount=ref<string|null>(null)
+const negotiatedAmount=ref(''),negotiationReason=ref(''),negotiationSource=ref('')
+const negotiatedPay=computed(()=>data.value?.financialBasis?.rule==='ASSESSMENT_NEGOTIATED_PAY_V2')
 const targets=ref<Target[]>([]),targetPage=ref(1),targetTotal=ref(0),reversal=ref<Entry>(),reversalReason=ref('')
 const confirmationError=ref(''),messageError=ref(false),amountInput=ref<HTMLInputElement>(),numberInput=ref<HTMLInputElement>()
 const direction=computed(()=>fundsDirection(data.value))
@@ -26,7 +28,41 @@ const amountName=computed(()=>direction.value==='PAY'?'结算金额':'到账金�
 const staff=computed(()=>currentUser.value?.roles.some(role=>role==='ADMIN'||role==='CUSTOMER_SERVICE'))
 async function loadTargets(){if(!staff.value)return;const result=(await httpClient.get<{data:{records:Target[];total:number}}>(`${base}/targets`,{params:{page:targetPage.value,size:20}})).data.data;targets.value=result.records;targetTotal.value=result.total}
 const cs=computed(()=>!props.readonly&&currentUser.value?.roles.some(role=>role==='ADMIN'||role==='CUSTOMER_SERVICE'))
-async function load(){const previous=data.value?.flowStage;data.value=(await httpClient.get<{data:Funds}>(base)).data.data;if(previous!==data.value.flowStage){time.value=chinaBusinessTime();noteOpen.value=false;if(previous!==undefined){amount.value='';number.value='';note.value=''}}confirmedAmount.value=null;if(cs.value&&direction.value){const quote=(await httpClient.get<{data:QuoteCase}>(`/quotations/cases/${props.caseId}`)).data.data;if(quote.gate.customerServiceConfirmationRecorded&&quote.assessment?.sourceCurrent){const target=quote.financialBasis?(direction.value==='PAY'?quote.financialBasis.shopAmount:quote.financialBasis.insuranceAmount):quote.confirmedAmount;if(target!==undefined)confirmedAmount.value=fundsAmount(target)}}const result=(await httpClient.get<{data:{records:Entry[];total:number}}>(`${base}/entries`,{params:{page:page.value,size:20}})).data.data;entries.value=result.records;total.value=result.total;await loadTargets()}
+async function load(){
+ const previous=data.value?.flowStage
+ data.value=(await httpClient.get<{data:Funds}>(base)).data.data
+ if(previous!==data.value.flowStage){time.value=chinaBusinessTime();noteOpen.value=false;if(previous!==undefined){amount.value='';number.value='';note.value=''}}
+ confirmedAmount.value=null
+ if(cs.value&&direction.value){
+  const quote=(await httpClient.get<{data:QuoteCase}>(`/quotations/cases/${props.caseId}`)).data.data
+  if(quote.gate.customerServiceConfirmationRecorded&&quote.assessment?.sourceCurrent){
+   const financial=data.value.financialBasis??quote.financialBasis
+   const target=financial?(direction.value==='PAY'?financial.shopAmount:financial.insuranceAmount):quote.confirmedAmount
+   if(target!=null)confirmedAmount.value=fundsAmount(target)
+  }
+ }
+ const source=negotiatedPay.value?JSON.stringify([data.value.financialBasis?.basisVersion,data.value.payable.target]):''
+ if(source!==negotiationSource.value){negotiatedAmount.value=data.value.payable.target??'';negotiationReason.value='';negotiationSource.value=source}
+ const result=(await httpClient.get<{data:{records:Entry[];total:number}}>(`${base}/entries`,{params:{page:page.value,size:20}})).data.data
+ entries.value=result.records;total.value=result.total;await loadTargets()
+}
+async function saveNegotiatedTarget(){
+ if(!data.value||!negotiatedPay.value||direction.value!=='PAY')return
+ const version=data.value.version,source=negotiationSource.value
+ const agreed=fundsAmount(negotiatedAmount.value),reason=negotiationReason.value.trim()
+ if(!reason){confirmationError.value='请填写协商说明';return}
+ await load()
+ if(data.value.version!==version||negotiationSource.value!==source||direction.value!=='PAY'){
+  confirmationError.value='资金或核损依据已有更新，请核对后重新确认协商应付';return
+ }
+ const financial=data.value.financialBasis
+ if(!negotiatedPay.value||!financial||!data.value.canSetPayTarget){confirmationError.value='当前尚不能确认协商应付，请刷新并核对资金步骤';return}
+ const cents=BigInt(agreed.replace('.',''))
+ if(cents>BigInt(fundsAmount(financial.insuranceAmount).replace('.',''))){confirmationError.value='协商应付不能超过最终核损金额';return}
+ if(cents<BigInt(fundsAmount(data.value.payable.net).replace('.',''))){confirmationError.value='协商应付不能低于累计有效结算金额';return}
+ await post<Funds>(`${base}/targets`,{expectedVersion:version,direction:'PAY',amount:agreed,reason,quotationBasisVersion:financial.basisVersion})
+ negotiationReason.value='';message.value='协商应付已保存'
+}
 async function run(action:()=>Promise<void>){if(busy.value)return;busy.value=true;message.value='';confirmationError.value='';messageError.value=false;try{await action()}catch(error){messageError.value=true;message.value=fundsFailureMessage(error);if(error&&typeof error==='object'&&'code' in error&&error.code==='FUNDS_VERSION_CONFLICT'){try{await load();emit('changed')}catch{message.value+='；状态刷新失败，请点击刷新后重试。'}}}finally{busy.value=false}}
 async function post<T=unknown>(path:string,body:unknown){const serialized=JSON.stringify({path,body});if(pending.value?.body!==serialized)pending.value={body:serialized,key:crypto.randomUUID()};const response=await httpClient.post<{data:T}>(path,body,{headers:{'Idempotency-Key':pending.value.key}});pending.value=undefined;confirmationError.value='';message.value='记录已保存，历史保留';await load();emit('changed');return response.data.data}
 async function confirmStep(){
@@ -47,7 +83,7 @@ async function confirmEntry(){
  await load()
  if(data.value.version!==version||data.value.flowStage!==stage||direction.value!==intended||source!==confirmedAmount.value){confirmationError.value='资金记录或最终确认金额已有更新，请核对当前金额和步骤后再次确认。';emit('changed');return}
  const expectedTarget=confirmedAmount.value
- if(expectedTarget==null){confirmationError.value='缺少有效的最终确认金额，请先核对核损及客服确认。';return}
+ if(expectedTarget==null){confirmationError.value=negotiatedPay.value&&intended==='PAY'?'请先填写并确认协商后的网点应付。':'缺少有效的最终确认金额，请先核对核损及客服确认。';return}
  if(intended==='PAY'&&data.value.stagedFlow&&!data.value.receiveConfirmed){confirmationError.value='请先完成保险公司到账确认，再办理网点结算。';return}
  if(intended==='PAY'&&!data.value.canSetPayTarget){confirmationError.value='当前维修网点或派单已变化，请刷新并核对后结算。';return}
  if(BigInt(fundsAmount(balance.value!.net).replace('.',''))>BigInt(fundsAmount(expectedTarget).replace('.',''))){confirmationError.value=`已记录${intended==='PAY'?'结算':'到账'}金额超过当前目标，请先核对或冲销历史流水。`;return}
@@ -84,11 +120,17 @@ onMounted(()=>run(load));watch(()=>props.refreshToken,()=>run(load))
    </ol>
    <p v-if="data.stagedFlow&&data.flowStage==='COMPLETED'" class="completion-note" role="status">两步资金已确认，案件已完成。</p>
    <div class="funds-workspace" :class="{staff}">
-    <FundsAssessment v-if="staff" :case-id="caseId" :refresh-token="refreshToken"/>
+    <FundsAssessment v-if="staff" :case-id="caseId" :refresh-token="refreshToken" :financial-basis="data.financialBasis"/>
     <section class="current-transfer" data-reading="当前资金步骤">
      <template v-if="cs&&direction">
       <h3>{{ stepName }}</h3>
-      <div class="balance-line"><span>{{ direction==='RECEIVE'?'应收':'应付' }} <strong>{{ confirmedAmount??'未确认' }}</strong> 元</span><span>{{ direction==='RECEIVE'?'累计到账':'累计结算' }} <strong>{{ balance?.net??'0.00' }}</strong> 元</span></div>
+      <div class="balance-line"><span>{{ direction==='RECEIVE'?'应收':'应付' }} <strong>{{ confirmedAmount??(negotiatedPay?'待协商':'未确认') }}</strong><template v-if="confirmedAmount!==null"> 元</template></span><span>{{ direction==='RECEIVE'?'累计到账':'累计结算' }} <strong>{{ balance?.net??'0.00' }}</strong> 元</span></div>
+      <section v-if="negotiatedPay&&direction==='PAY'" class="negotiated-target" aria-label="协商网点应付">
+       <p>最终核损低于核对合计，请填写与网点协商后的应付，最高 {{ data.financialBasis?.insuranceAmount }} 元。</p>
+       <label>协商应付（元）<input v-model="negotiatedAmount" inputmode="decimal" :disabled="busy||!data.canSetPayTarget"/></label>
+       <label>协商说明<textarea v-model="negotiationReason" maxlength="2000" rows="2" :disabled="busy||!data.canSetPayTarget"/></label>
+       <button :disabled="busy||!data.canSetPayTarget" @click="run(saveNegotiatedTarget)">确认协商应付</button>
+      </section>
       <label>流水号 / 凭证编号<input ref="numberInput" v-model="number" maxlength="128" :disabled="busy||entrySettled"/></label>
       <label>{{ direction==='RECEIVE'?'到账时间':'结算时间' }}（中国时间）<input v-model="time" type="datetime-local" :disabled="busy||entrySettled"/></label>
       <div class="amount-row"><label>本次{{ amountName }}（元）<input ref="amountInput" v-model="amount" inputmode="decimal" :disabled="busy||entrySettled"/></label><button class="primary" :disabled="busy" @click="run(confirmEntry)">{{ direction==='RECEIVE'?'确认到账':'确认结算' }}</button></div>

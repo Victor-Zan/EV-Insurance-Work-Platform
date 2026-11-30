@@ -23,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class QuotationService {
+    public static final String NEGOTIATED_PAY_RULE = "ASSESSMENT_NEGOTIATED_PAY_V2";
     private final QuotationMapper mapper;private final WorkOrderMapper orders;private final FileMapper files;private final QuotationLifecycle lifecycle;private final AuditService audit;private final ObjectMapper json;private final FormalQuotePdf pdf;private final QuoteOcrLineage ocrLineage;
     public QuotationService(QuotationMapper mapper,WorkOrderMapper orders,FileMapper files,QuotationLifecycle lifecycle,AuditService audit,ObjectMapper json,FormalQuotePdf pdf,QuoteOcrLineage ocrLineage){this.mapper=mapper;this.orders=orders;this.files=files;this.lifecycle=lifecycle;this.audit=audit;this.json=json;this.pdf=pdf;this.ocrLineage=ocrLineage;}
     private boolean staff(CurrentUser a){return a.roles().contains(Role.ADMIN)||a.roles().contains(Role.CUSTOMER_SERVICE);}
@@ -79,6 +80,11 @@ public class QuotationService {
             .put("profitAmount",profit.toPlainString());
         if(confirmed.signum()==0)financial.putNull("profitRate");
         else financial.put("profitRate",profit.movePointRight(2).divide(confirmed,2,RoundingMode.HALF_UP).toPlainString());
+        if(confirmed.compareTo(shopAmount)<0){
+            financial.put("rule",NEGOTIATED_PAY_RULE).put("basisVersion",c.basisVersion)
+                .put("reviewedQuoteAmount",shopAmount.toPlainString());
+            financial.putNull("shopAmount").putNull("profitAmount").putNull("profitRate");
+        }
         var snapshot=new LinkedHashMap<String,Object>();
         snapshot.put("files",mapper.activeLossFiles(c.workOrderId));snapshot.put("assessmentId",assessment.id());
         if(proof!=null){snapshot.put("lossFileId",proof.fileId());snapshot.put("revision",proof.revision());}

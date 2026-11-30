@@ -51,8 +51,8 @@ public class AutomaticDispatchService {
         String address=Objects.toString(input.corrected()?input.address():"SAVED_PARKING".equals(source)?order.parkingAddress():order.accidentAddress(),"").trim();
         if(accidentEdited&&!"SAVED_PARKING".equals(source)){address=input.address().trim();source="ACCIDENT_EDITED";}
         if(address.isBlank()&&!input.corrected()){address=Objects.toString(input.address(),"").trim();source="ACCIDENT_SUPPLEMENT";}
-        if(address.length()<4||address.length()>200)throw ApiException.invalid("请补充4至200字的接车地址，包含门牌或明确地标入口");
-        String fingerprint=hash("map-v2:"+simulations.enabled()+":"+order.version()+":"+provider.providerId()+":"+source+":"+address+":"+(accidentEdited?input.address():"")+":"+input.districtId()+":"+input.point());
+        if(address.length()<3||address.length()>200)throw ApiException.invalid("请填写3至200字的接车道路、门牌或地标");
+        String fingerprint=hash("map-v3:"+simulations.enabled()+":"+order.version()+":"+provider.providerId()+":"+source+":"+address+":"+(accidentEdited?input.address():"")+":"+input.districtId()+":"+input.point());
         purgeExpired();if(plans.size()>=1000)throw ApiException.conflict("MAP_SESSION_LIMIT","当前自动推荐任务较多，请稍后重试");
         var begun=store.begin(actor.id(),caseId,fingerprint,input.requestKey(),input.retry());
         if(!begun.created())return readExisting(caseId,begun.attempt());
@@ -60,9 +60,18 @@ public class AutomaticDispatchService {
         p.simulation=simulations.enabled();p.accidentAddress=accidentEdited?input.address().trim():null;
         try{
             // Accident eligibility always comes from original facts, never from a moved pickup point.
-            p.accidentDistrict=district(p.accidentAddress!=null?p.accidentAddress:"ACCIDENT_SUPPLEMENT".equals(source)?address:order.accidentAddress(),order.accidentRegionId());
-            Long parkingContext="SAVED_PARKING".equals(source)?order.parkingRegionId():input.corrected()?input.districtId():Long.valueOf(p.accidentDistrict);
-            p.parkingDistrict=district(address,parkingContext);
+            try{
+                p.accidentDistrict=district(p.accidentAddress!=null?p.accidentAddress:"ACCIDENT_SUPPLEMENT".equals(source)?address:order.accidentAddress(),order.accidentRegionId());
+            }catch(ApiException error){
+                if(!Set.of("MAP_REGION_REQUIRED","MAP_REGION_CONFLICT","VALIDATION_ERROR").contains(error.code()))throw error;
+            }
+            Long parkingContext="SAVED_PARKING".equals(source)?order.parkingRegionId():input.corrected()?input.districtId():p.accidentDistrict==0?null:Long.valueOf(p.accidentDistrict);
+            try{
+                p.parkingDistrict=district(address,parkingContext);
+            }catch(ApiException error){
+                if(!"MAP_REGION_REQUIRED".equals(error.code()))throw error;
+                throw ApiException.conflict("MAP_PICKUP_REGION_REQUIRED","请选择接车城市和区县，或在接车地址中写明市区；无区县资料时请使用人工派单");
+            }
             var expected=locations.address(p.parkingDistrict,address);
             List<MapLocationService.Choice> choices=input.point()==null?locations.resolve(p.parkingDistrict,address):locations.selectedPoint(p.parkingDistrict,input.point());
             ensureCurrent(p);
@@ -77,6 +86,7 @@ public class AutomaticDispatchService {
             if(candidate.mock())throw ApiException.conflict("MAP_MOCK_LOCATION","当前为Mock定位，请使用人工流程；不能作为真实道路推荐");
             if(candidate.address()==null||candidate.address().length()>255)throw ApiException.invalid("定位地址过长，请更正接车位置");
             p.location=candidate;
+            if(p.accidentDistrict==0)throw ApiException.conflict("MAP_ACCIDENT_REGION_REQUIRED","接车位置已定位，请核实并保存实际事故发生的区县后继续派单");
             if(p.simulation){
                 p.recommendation=simulations.query(caseId,order.version(),candidate);ensureCurrent(p);p.comparisonComplete=p.recommendation.complete();
                 p.status=p.approximate?"APPROXIMATE":p.recommendation.complete()?"READY":"PARTIAL";
@@ -162,7 +172,7 @@ public class AutomaticDispatchService {
             var parentCity=byId.get(parent.getParentId());
             if(parentCity==null||rows.stream().anyMatch(r->r.getLevel()==2&&text.contains(r.getName())&&!r.getId().equals(parentCity.getId())))throw ApiException.conflict("MAP_REGION_CONFLICT","地址城市与已保存区域冲突，请核实更正");
             if(rows.stream().anyMatch(r->r.getLevel()==3&&text.contains(r.getName())&&!r.getId().equals(parent.getId())))throw ApiException.conflict("MAP_REGION_CONFLICT","地址区县与已保存事故事实/接车区域冲突，请核实更正");
-            locations.address(parent.getId(),text.length()<4?"区域资料核验":text);return parent.getId();
+            locations.address(parent.getId(),text.length()<3?"区域资料核验":text);return parent.getId();
         }
         if(matches.size()!=1)throw ApiException.conflict("MAP_REGION_REQUIRED","无法唯一匹配广东省市区，请补充明确区县；东莞/中山等无区县资料时使用人工流程");
         var matchedCity=byId.get(matches.getFirst().getParentId());

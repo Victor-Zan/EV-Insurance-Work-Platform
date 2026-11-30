@@ -23,6 +23,7 @@ function mount(t,post,options={}){
  code=code.replace(/import\s*\{\s*mapStatus\s*\}\s*from[^\n]+/g,'const mapStatus=x=>x;')
  code=code.replace(/import\s+AmapLocationMap\s+from[^\n]+/g,'const AmapLocationMap={};').replace('export default','return')
  code=code.replace(/import\s+DirectoryDispatchPanel\s+from[^\n]+/g,'const DirectoryDispatchPanel={};')
+ code=code.replace(/import\s+AccidentDistrictReview\s+from[^\n]+/g,'const AccidentDistrictReview={};')
  const component=new Function('Vue','client',code)(Vue,client);component.render=()=>null
  const renderer=Vue.createRenderer({createComment:()=>({}),insert(){},remove(){},parentNode:()=>null,nextSibling:()=>null})
  const props=Vue.reactive({caseId:'synthetic-case',simulationDestinations:options.simulationDestinations??false,order:{version:1,status:'PENDING_DISPATCH',accidentAddress:'广州市天河区测试入口10号',...options.order}})
@@ -56,6 +57,28 @@ test('changed input discards late place search and failed searches retain input 
  assert.equal(f.state.places,undefined);assert.equal(f.state.address,'福田区新的测试地址');assert.equal(f.state.placeBusy,false)
  const failed=mount(t,async(path)=>{if(path==='/maps/locations/places')throw Error('地图请求过于频繁');return ambiguous()});await settle();await failed.state.searchPlaces()
  assert.equal(failed.calls.length,2);assert.match(failed.state.placeError,/过于频繁/);assert.equal(failed.state.address,'广州市天河区测试入口10号');assert.equal(failed.state.placeBusy,false)
+})
+
+test('the three-character landmark can be searched, selected and sent for point verification',async t=>{
+ const f=mount(t,async(path,body)=>path==='/maps/locations/places'?{page:1,hasMore:false,records:[landmark()]}:body.point?ready():{...ambiguous(),parkingRegionId:9},{order:{accidentAddress:''}})
+ await settle();f.state.changeCity('深圳市');f.state.changeDistrict('9');f.state.changeAddress('壹方城')
+ assert.equal(f.state.validAddress,true);assert.equal(f.state.pickupPending,true)
+ await f.state.prepare()
+ assert.equal(f.calls[0][2].address,'壹方城');assert.equal(f.calls[0][2].districtId,9);assert.equal(f.state.pickupPending,false)
+ await f.state.searchPlaces()
+ assert.deepEqual(f.calls[1][2],{districtId:9,keywords:'壹方城',page:1})
+ await f.state.choosePlace(f.state.places.records[0])
+ assert.deepEqual(f.calls[2][2].point,landmark().candidate.point)
+})
+
+test('a city-only accident region allows an independent street search and needs accident review before directory dispatch',async t=>{
+ const f=mount(t,async()=>({...ambiguous(),parkingRegionId:8,location:ready().location}),{order:{accidentRegionId:2,accidentAddress:''}})
+ await settle();assert.equal(f.state.districtId,undefined);assert.equal(f.state.accidentReady,false)
+ f.state.changeCity('深圳市');f.state.changeDistrict('8');f.state.changeAddress('福华一路')
+ await f.state.prepare()
+ assert.equal(f.calls[0][2].districtId,8);assert.equal(f.state.plan.location.address,ready().location.address);assert.equal(f.state.accidentReady,false)
+ f.props.order.accidentRegionId=3;f.props.order.version++
+ await settle();assert.equal(f.state.accidentReady,true);assert.equal(f.state.address,'福华一路');assert.equal(f.state.districtId,8)
 })
 
 test('accepted address starts once; repeated unchanged searches do not repeat geocoding',async t=>{

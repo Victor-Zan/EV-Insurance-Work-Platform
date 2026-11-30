@@ -23,6 +23,7 @@ const operationName:Record<string,string>={GEOCODE:'完整地址解析（兼容�
 const placePage=ref(1),placeHasMore=ref(false),searchAttempted=ref(false),candidatePreview=ref<Candidate>()
 const placeAvailable=computed(()=>!props.previewOnly&&Boolean(budget.value?.callsEnabled&&(budget.value.providerManaged||budget.value.operations?.some(row=>row.operation==='POI_SEARCH'&&row.remaining>0))))
 const searchAvailable=computed(()=>props.previewOnly?geocodeAvailable.value:placeAvailable.value)
+const searchMinimum=computed(()=>props.previewOnly?4:3)
 const searchMaximum=computed(()=>props.previewOnly?200:80)
 function operationAvailable(operation:string){if(!budget.value?.callsEnabled)return false;const row=budget.value.operations?.find(item=>item.operation===operation);return !row||row.remaining>0}
 const selectedPoint=ref<{longitude:number;latitude:number}>()
@@ -69,7 +70,7 @@ async function resolve(){
   catch(e){error.value=e instanceof Error?e.message:'地址解析失败，未自动重试'}finally{busy.value=false;await loadBudget()}
 }
 async function searchPlaces(page:number){
- if(busy.value||!placeAvailable.value||!district.value||detail.value.trim().length<4||detail.value.trim().length>80||page<1||page>20)return
+ if(busy.value||!placeAvailable.value||!district.value||detail.value.trim().length<searchMinimum.value||detail.value.trim().length>80||page<1||page>20)return
  busy.value=true;error.value='';confirmed.value=undefined;selectedPoint.value=undefined;candidatePreview.value=undefined;candidates.value=[];placeHasMore.value=false;searchAttempted.value=false;clearRecommendation();const requestGeneration=generation
  try{const result=(await client.post('/maps/locations/places',{districtId:Number(district.value),keywords:detail.value.trim(),page},{timeout:15000})).data.data as {page:number;hasMore:boolean;records:{token:string;candidate:Candidate}[]};if(requestGeneration!==generation)return;candidates.value=result.records.map(item=>({...item.candidate,token:item.token}));placePage.value=result.page;placeHasMore.value=result.hasMore;searchAttempted.value=true}
  catch(e){error.value=e instanceof Error?e.message:'位置搜索失败；未自动切换接口或重试，原输入保留'}finally{busy.value=false;await loadBudget()}
@@ -106,7 +107,7 @@ onMounted(async()=>{await loadBudget();await regions('city');if(props.caseId)try
  <fieldset class="location-fields" :disabled="busy">
   <div class="region-field"><span class="field-label">城市 / 区县 <small>广东省</small></span><div class="region-selects"><label class="sr-only" for="parking-city">车辆停放城市</label><select id="parking-city" v-model="city" aria-label="车辆停放城市"><option value="">请选择城市</option><option v-for="item in cities" :key="item.id" :value="String(item.id)">{{ item.name }}</option></select><label class="sr-only" for="parking-district">车辆停放区县</label><select id="parking-district" v-model="district" aria-label="车辆停放区县"><option value="">请选择区县</option><option v-for="item in districts" :key="item.id" :value="String(item.id)">{{ item.name }}</option></select></div></div>
   <label class="detail-field">输入地址<input v-model="detail" :maxlength="searchMaximum" aria-label="车辆停放详细地址" placeholder="输入地址"></label>
-  <button class="locate-button dispatch-confirm" type="button" :disabled="busy||!searchAvailable||!district||detail.trim().length<4||detail.trim().length>searchMaximum" @click="resolve">{{ busy?'搜索中…':'搜索位置' }}</button>
+  <button class="locate-button dispatch-confirm" type="button" :disabled="busy||!searchAvailable||!district||detail.trim().length<searchMinimum||detail.trim().length>searchMaximum" @click="resolve">{{ busy?'搜索中…':'搜索位置' }}</button>
  </fieldset>
  <div v-if="districts.length<districtTotal" class="locate-actions"><button class="text-button" type="button" :disabled="busy" @click="regions('district')">加载更多区县</button></div>
    <p v-if="!busy&&cities.length===0" class="inline-warning">暂无启用的广东城市资料，请联系管理员维护。</p>

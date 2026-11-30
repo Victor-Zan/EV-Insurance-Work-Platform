@@ -4,10 +4,10 @@ import { useRouter } from 'vue-router'
 import { httpClient,authSession } from '@/shared/http/client'
 import {unifiedLogin,consumeHandoff} from '@/shared/auth/account-login'
 import { ElButton, ElCard, ElForm, ElFormItem, ElInput, ElAlert } from 'element-plus'
-import showcaseArtwork from '@/assets/login-showcase.png'
-import batteryArtwork from '@/assets/login-battery.png'
-import gearArtwork from '@/assets/login-gear.png'
-import wrenchArtwork from '@/assets/login-wrench.png'
+import showcaseArtwork from '@/assets/login-showcase.webp'
+import batteryArtwork from '@/assets/login-battery.webp'
+import gearArtwork from '@/assets/login-gear.webp'
+import wrenchArtwork from '@/assets/login-wrench.webp'
 const router = useRouter()
 const username = ref(''), password = ref(''), error = ref(''), loading = ref(false)
 const pageReady = ref(false)

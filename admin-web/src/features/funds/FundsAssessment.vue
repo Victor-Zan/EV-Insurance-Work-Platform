@@ -3,9 +3,10 @@ import {computed,onUnmounted,ref,watch} from 'vue'
 import {ElDialog} from 'element-plus'
 import {httpClient} from '@/shared/http/client'
 import type {QuoteCase} from '../quotation/quotation'
-const props=defineProps<{caseId:string;refreshToken?:number}>()
+const props=defineProps<{caseId:string;refreshToken?:number;financialBasis?:QuoteCase['financialBasis']}>()
 const quote=ref<QuoteCase>(),original=ref(''),preview=ref(''),contentType=ref(''),loading=ref(false),error=ref(''),page=ref(1),pages=ref(1),enlarged=ref(false)
 const confirmed=computed(()=>quote.value?.gate.customerServiceConfirmationRecorded&&quote.value?.assessment?.sourceCurrent&&quote.value?.confirmedAmount!==undefined)
+const financial=computed(()=>props.financialBasis??quote.value?.financialBasis)
 let generation=0
 function release(){for(const url of new Set([original.value,preview.value]))if(url)URL.revokeObjectURL(url);original.value='';preview.value=''}
 async function load(){
@@ -30,10 +31,10 @@ onUnmounted(()=>{generation++;release()})
  <section class="funds-assessment" data-reading="核损确认金额">
   <header><h3>最终确认价格</h3><button v-if="preview&&!error" @click="enlarged=true">放大查看</button></header>
   <div class="confirmed-price"><span>最终确认金额</span><strong>{{ confirmed?quote?.confirmedAmount:'未确认' }}<small v-if="confirmed"> 元</small></strong></div>
-  <dl v-if="confirmed && quote?.financialBasis" class="funds-breakdown">
-    <div><dt>网点应付</dt><dd>{{ quote.financialBasis.shopAmount }} 元</dd></div>
-    <div><dt>平台盈利</dt><dd>{{ quote.financialBasis.profitAmount }} 元</dd></div>
-    <div><dt>利润率</dt><dd>{{ quote.financialBasis.profitRate === null ? '—' : quote.financialBasis.profitRate + '%' }}</dd></div>
+  <dl v-if="confirmed && financial" class="funds-breakdown">
+    <div><dt>网点应付</dt><dd>{{ financial.shopAmount === null ? '待协商' : financial.shopAmount + ' 元' }}</dd></div>
+    <div><dt>平台盈利</dt><dd>{{ financial.profitAmount === null ? '待确定' : financial.profitAmount + ' 元' }}</dd></div>
+    <div><dt>利润率</dt><dd>{{ financial.profitRate === null ? '—' : financial.profitRate + '%' }}</dd></div>
   </dl>
   <p v-if="quote&&!confirmed" class="source-note">当前记录缺少有效的客服最终确认。</p>
   <div v-if="loading" class="document-loading" aria-busy="true" aria-label="正在加载核损金额"/>

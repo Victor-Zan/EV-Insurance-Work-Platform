@@ -19,8 +19,9 @@ function fixture(){
  const calls=[],revoked=[]
  const client={async get(path){calls.push(path);if(responder)return responder(path);return path.startsWith('/quotations/')?{data:{data:quote}}:{data:{type:path.includes('/preview?')?'image/png':fileType},headers:{'x-page-count':'3'}}}}
  const component=new Function('__vue','__client','__urls',code)({...Vue,watch(){},onUnmounted(fn){unmount=fn}},client,{createObjectURL(){return 'blob:funds-'+created++},revokeObjectURL(url){revoked.push(url)}})
- const context=component.setup({caseId:'synthetic-funds-assessment'},{expose(){}})
- return {context,calls,revoked,unmount:()=>unmount(),setQuote(next){quote=next},pdf(){fileType='application/pdf'},respond(fn){responder=fn}}
+ const props=Vue.reactive({caseId:'synthetic-funds-assessment'})
+ const context=component.setup(props,{expose(){}})
+ return {context,calls,revoked,unmount:()=>unmount(),setQuote(next){quote=next},basis(value){props.financialBasis=value},pdf(){fileType='application/pdf'},respond(fn){responder=fn}}
 }
 test('shows the confirmed loss amount and its linked original; images and unmount release blob URLs',async()=>{
  const f=fixture();await f.context.load();assert.equal(f.context.confirmed.value,true);assert.equal(f.context.quote.value.assessment.amount,'620.00');assert.deepEqual(f.calls,['/quotations/cases/synthetic-funds-assessment','/materials/loss-one/download']);assert.equal(f.context.preview.value,f.context.original.value);f.unmount();assert.deepEqual(f.revoked,['blob:funds-0'])
@@ -54,4 +55,12 @@ test('funds shows the confirmed shop cost, signed profit, and unavailable zero-d
  assert.match(priceText(f),/网点应付 80\.00 元 平台盈利 -20\.00 元 利润率 -33\.33%/)
  f.setQuote({...quote,confirmedAmount:'0.00',financialBasis:{...quote.financialBasis,profitAmount:'-80.00',profitRate:null}});await f.context.load()
  assert.match(priceText(f),/利润率 —/)
+})
+
+test('low assessment shows pending amounts until the effective funds agreement supplies the profit',async()=>{
+ const f=fixture(),financial={rule:'ASSESSMENT_NEGOTIATED_PAY_V2',insuranceAmount:'800.00',shopAmount:null,profitAmount:null,profitRate:null}
+ f.setQuote({confirmedAmount:'800.00',assessment:{sourceCurrent:true},gate:{customerServiceConfirmationRecorded:true},financialBasis:financial})
+ await f.context.load();assert.match(priceText(f),/网点应付 待协商 平台盈利 待确定 利润率 —/)
+ f.basis({...financial,shopAmount:'750.00',profitAmount:'50.00',profitRate:'6.25'})
+ assert.match(priceText(f),/网点应付 750\.00 元 平台盈利 50\.00 元 利润率 6\.25%/)
 })

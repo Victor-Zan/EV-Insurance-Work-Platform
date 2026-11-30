@@ -88,6 +88,7 @@ class QuotationPostgresIT {
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate db;
     @Autowired Flyway flyway;
+    @Autowired com.evinsurance.platform.assistant.infrastructure.AssistantOrderReader assistantOrders;
     @Autowired com.evinsurance.platform.workorder.application.WorkflowMaterialRemoval workflowRemoval;
     @Autowired com.evinsurance.platform.integration.storage.ObjectStorageService workflowStorage;
 
@@ -627,7 +628,7 @@ class QuotationPostgresIT {
     }
     @ParameterizedTest @ValueSource(booleans={false,true}) void oneAssessmentConfirmationUsesReviewedCostAndFinalLossAmountForFunds(boolean administrator) throws Exception {
         if(administrator)customerService=admin;
-        for(var example:List.of(List.of("120.00","40.00","33.33"),List.of("60.00","-20.00","-33.33"),List.of("0.00","-80.00",""))){
+        for(var example:List.of(List.of("120.00","40.00","33.33"))){
             String finalPrice=example.get(0),id=arrived();
             raw(id,"33.33");prepareFormal(id);
             var current=context(customerService,id);
@@ -664,6 +665,128 @@ class QuotationPostgresIT {
             if(administrator)assertThat(db.queryForObject("select count(*) from work_order_status_history where work_order_id=?::uuid and action='FUNDS_WORKFLOW' and actor_roles='ADMIN'",Long.class,id)).isEqualTo(2);
         }
     }
+    @ParameterizedTest @ValueSource(booleans={false,true})
+    void negotiatedPayWaitsForSettlementAndEnforcesVersionCapAndCompletionFacts(boolean administrator) throws Exception {
+        if(administrator)customerService=admin;
+        String id=arrived();raw(id,"300.00");prepareFormal(id);
+        // An old target must not be adopted by a newly confirmed low assessment.
+        fundsTarget(id,"PAY","900.00",200);
+        var result=request(customerService,path(id,"assessment-confirmation"),completionBody(id,"800.00","800.00"),200);
+        var financial=result.path("financialBasis");
+        assertThat(financial.path("rule").asText()).isEqualTo("ASSESSMENT_NEGOTIATED_PAY_V2");
+        assertThat(financial.path("reviewedQuoteAmount").asText()).isEqualTo("900.00");
+        assertThat(financial.path("shopAmount").isNull()).isTrue();
+        assertThat(financial.path("profitAmount").isNull()).isTrue();
+        assertThat(funds(customerService,id).path("payable").path("target").isNull()).isTrue();
+        assertThat(funds(shop,id).has("financialBasis")).isFalse();
+        assertThat(funds(shop,id).path("payable").path("target").isNull()).isTrue();
+        assertThat(context(shop,id).has("financialBasis")).isFalse();
+        assertThat(result.path("status").asText()).isEqualTo("REPAIRING");
+        int basis=financial.path("basisVersion").asInt();
+        String businessNo=db.queryForObject("select business_no from work_order where id=?::uuid",String.class,id);
+        assertThat(assistantOrders.caseDetails(businessNo).payTarget()).isNull();
+        assertThat(assistantOrders.caseDetails(businessNo).profit()).isNull();
+        var target=new HashMap<String,Object>(Map.of("expectedVersion",funds(customerService,id).path("version").asInt(),
+            "direction","PAY","amount","750.00","reason","合成协商记录","quotationBasisVersion",basis));
+        request(customerService,"funds/cases/"+id+"/targets",target,409);
+        String photo=repairPhoto(shop,id,"COMPLETION_PHOTO");
+        request(shop,"repairs/cases/"+id+"/completion",Map.of("expectedVersion",0,"assignmentVersion",result.path("assignmentVersion").asInt(),"photoIds",List.of(photo)),200);
+        request(owner,"repairs/cases/"+id+"/receipt",Map.of("expectedVersion",1),200);
+        fundsTarget(id,"RECEIVE","800.00",200);
+        request(customerService,"funds/cases/"+id+"/entries",fundsEntry(id,"RECEIVE","NEG-R-"+UUID.randomUUID(),"800.00"),200);
+        fundsConfirm(id,"RECEIVE",200);
+        fundsConfirm(id,"PAY",409);
+        request(customerService,"funds/cases/"+id+"/entries",fundsEntry(id,"PAY","NEG-P-"+UUID.randomUUID(),"1.00"),409);
+        target.put("expectedVersion",funds(customerService,id).path("version").asInt());
+        for(String token:List.of(shop,owner))request(token,"funds/cases/"+id+"/targets",target,403);
+        target.put("quotationBasisVersion",basis-1);request(customerService,"funds/cases/"+id+"/targets",target,409);
+        target.put("quotationBasisVersion",basis);
+        for(String amount:List.of("800.01","900.00")){
+            target.put("amount",amount);request(customerService,"funds/cases/"+id+"/targets",target,409);
+        }
+        for(String amount:List.of("-1.00","1.001")){
+            target.put("amount",amount);request(customerService,"funds/cases/"+id+"/targets",target,400);
+        }
+        target.put("amount","750.00");String key=UUID.randomUUID().toString();
+        var saved=request(customerService,"funds/cases/"+id+"/targets",target,key,200);
+        assertThat(request(customerService,"funds/cases/"+id+"/targets",target,key,200)).isEqualTo(saved);
+        assertThat(saved.path("financialBasis").path("shopAmount").asText()).isEqualTo("750.00");
+        assertThat(saved.path("financialBasis").path("profitAmount").asText()).isEqualTo("50.00");
+        assertThat(saved.path("financialBasis").path("profitRate").asText()).isEqualTo("6.25");
+        assertThat(assistantOrders.caseDetails(businessNo).payTarget()).isEqualByComparingTo("750.00");
+        assertThat(assistantOrders.caseDetails(businessNo).profit()).isEqualByComparingTo("50.00");
+        assertThat(db.queryForObject("select count(*) from funds_target where work_order_id=?::uuid and quotation_basis_version=?",Long.class,id,basis)).isEqualTo(1);
+        assertThat(db.queryForObject("select count(*) from audit_log where object_id=? and action='FUNDS_TARGET' and summary like '%negotiated=750.00%'",Long.class,id)).isEqualTo(1);
+        request(customerService,"funds/cases/"+id+"/entries",fundsEntry(id,"PAY","NEG-P1-"+UUID.randomUUID(),"500.00"),200);
+        target.put("expectedVersion",funds(customerService,id).path("version").asInt());target.put("amount","499.00");
+        request(customerService,"funds/cases/"+id+"/targets",target,409);
+        request(customerService,"funds/cases/"+id+"/entries",fundsEntry(id,"PAY","NEG-EXCESS-"+UUID.randomUUID(),"250.01"),409);
+        var payment=fundsEntry(id,"PAY","NEG-P2-"+UUID.randomUUID(),"250.00");String paymentKey=UUID.randomUUID().toString();
+        var paid=request(customerService,"funds/cases/"+id+"/entries",payment,paymentKey,200);
+        assertThat(request(customerService,"funds/cases/"+id+"/entries",payment,paymentKey,200)).isEqualTo(paid);
+        fundsConfirm(id,"PAY",200);caseStatus(id,"COMPLETED");
+        var fact=db.queryForMap("select insurance,payable,profit,pending_reason from funds_analytics_fact where id=?::uuid",id);
+        assertThat(fact.get("insurance").toString()).isEqualTo("800.00");
+        assertThat(fact.get("payable").toString()).isEqualTo("750.00");
+        assertThat(fact.get("profit").toString()).isEqualTo("50.00");assertThat(fact.get("pending_reason")).isNull();
+        assertThat(context(customerService,id).path("financialBasis")).isEqualTo(financial);
+        assertThat(funds(shop,id).toString()).doesNotContain("profit","insuranceAmount","reviewedQuoteAmount");
+        request(customerService,"funds/cases/"+id+"/entries/"+paid.path("entryId").asText()+"/reverse",
+            Map.of("expectedVersion",funds(customerService,id).path("version").asInt(),"reason","合成结算修订"),200);
+        caseStatus(id,"WAITING_SHOP_SETTLEMENT");
+        target.put("expectedVersion",funds(customerService,id).path("version").asInt());target.put("amount","725.00");
+        request(customerService,"funds/cases/"+id+"/targets",target,200);
+        request(customerService,"funds/cases/"+id+"/entries",fundsEntry(id,"PAY","NEG-REVISED-"+UUID.randomUUID(),"225.00"),200);
+        fundsConfirm(id,"PAY",200);
+        assertThat(db.queryForObject("select profit from funds_analytics_fact where id=?::uuid",java.math.BigDecimal.class,id)).isEqualByComparingTo("75.00");
+        assertThat(db.queryForObject("select count(*) from funds_target where work_order_id=?::uuid and quotation_basis_version=?",Long.class,id,basis)).isEqualTo(2);
+    }
+
+    @Test void previouslyConfirmedLowAssessmentKeepsItsOriginalPayableAndProfit() throws Exception {
+        String id=arrived();raw(id,"300.00");prepareFormal(id);assess(id,"800.00",200);confirm(id,"INSURER");
+        var financial=Map.of("rule","ASSESSMENT_LESS_REVIEWED_QUOTE_V1","insuranceAmount","800.00","shopAmount","900.00","profitAmount","-100.00","profitRate","-12.50");
+        db.update("""
+            INSERT INTO quotation_confirmation(id,work_order_id,basis_version,kind,raw_quote_id,formal_quote_id,assessment_id,file_snapshot,actor_id)
+            SELECT gen_random_uuid(),c.work_order_id,c.basis_version,'CUSTOMER_SERVICE',c.raw_quote_id,c.formal_quote_id,c.assessment_id,
+              jsonb_build_object('amount','800.00','assessmentId',c.assessment_id,'originalReviewed',true,'financialBasis',?::jsonb)::text,a.created_by
+            FROM quotation_context c JOIN quote_assessment a ON a.id=c.assessment_id WHERE c.work_order_id=?::uuid
+            """,json.writeValueAsString(financial),id);
+        db.update("UPDATE quotation_context SET service_confirmed=true,authorized=true WHERE work_order_id=?::uuid",id);
+        assertThat(context(customerService,id).path("financialBasis")).isEqualTo(json.valueToTree(financial));
+        fundsTarget(id,"PAY","750.00",409);fundsTarget(id,"PAY","900.00",200);
+        assertThat(funds(customerService,id).path("financialBasis").path("profitAmount").asText()).isEqualTo("-100.00");
+        assertThat(db.queryForObject("select quotation_basis_version from funds_target where work_order_id=?::uuid and direction='PAY'",Integer.class,id)).isNull();
+        var oldRequest=new com.evinsurance.platform.funds.api.FundsRequests.Target(1,"PAY",json.valueToTree("900.00"),"合成旧请求",null);
+        assertThat(json.writeValueAsString(oldRequest)).isEqualTo("{\"expectedVersion\":1,\"direction\":\"PAY\",\"amount\":\"900.00\",\"reason\":\"合成旧请求\"}");
+    }
+
+    @Test void negotiatedPayMigrationUpgradesVersion42AndValidatesChecksums() {
+        String schema="negotiated_upgrade_it_"+UUID.randomUUID().toString().replace("-","");
+        var base=Flyway.configure().dataSource(System.getenv("TEST_DB_URL"),System.getenv("TEST_DB_USERNAME"),System.getenv("TEST_DB_PASSWORD"))
+            .schemas(schema).defaultSchema(schema).locations("classpath:db/migration");
+        var previous=base.target("42").load();previous.migrate();
+        assertThat(previous.info().current().getVersion().toString()).isEqualTo("42");
+        var upgraded=Flyway.configure().configuration(previous.getConfiguration()).target("latest").load();
+        assertThat(upgraded.migrate().migrationsExecuted).isEqualTo(1);upgraded.validate();
+        assertThat(upgraded.info().current().getVersion().toString()).isEqualTo("43");
+        assertThat(db.queryForObject("select count(*) from information_schema.columns where table_schema=? and table_name='funds_target' and column_name='quotation_basis_version'",Long.class,schema)).isEqualTo(1);
+    }
+
+    @Test void zeroLowAssessmentRequiresExplicitZeroAgreementWithoutInventingPayments() throws Exception {
+        String id=arrived();raw(id,"10.00");prepareFormal(id);
+        var quote=request(customerService,path(id,"assessment-confirmation"),completionBody(id,"0.00","0.00"),200);
+        String photo=repairPhoto(shop,id,"COMPLETION_PHOTO");
+        request(shop,"repairs/cases/"+id+"/completion",Map.of("expectedVersion",0,"assignmentVersion",quote.path("assignmentVersion").asInt(),"photoIds",List.of(photo)),200);
+        request(owner,"repairs/cases/"+id+"/receipt",Map.of("expectedVersion",1),200);
+        fundsTarget(id,"RECEIVE","0.00",200);fundsConfirm(id,"RECEIVE",200);fundsConfirm(id,"PAY",409);
+        request(customerService,"funds/cases/"+id+"/targets",Map.of("expectedVersion",funds(customerService,id).path("version").asInt(),
+            "direction","PAY","amount","0.00","reason","合成零额协商","quotationBasisVersion",quote.path("basisVersion").asInt()),200);
+        fundsConfirm(id,"PAY",200);
+        assertThat(funds(customerService,id).path("financialBasis").path("profitRate").isNull()).isTrue();
+        assertThat(db.queryForObject("select count(*) from funds_entry where work_order_id=?::uuid",Long.class,id)).isZero();
+        assertThat(db.queryForObject("select profit from funds_analytics_fact where id=?::uuid",java.math.BigDecimal.class,id)).isEqualByComparingTo("0.00");
+    }
+
     private void authorized(String id) throws Exception {prepareFormal(id);upload(id,"LOSS_ASSESSMENT",null,200);assess(id,"0.00",200);confirm(id,"INSURER");confirm(id,"CUSTOMER_SERVICE");assertThat(context(shop,id).path("authorized").asBoolean()).isTrue();}
     @Test void finalAuthorizationMatchesLossPriceAndChecksLatestConfirmedLossDocument() throws Exception {
         String id=arrived();raw(id,"10.00");review(id,"FIXED_AMOUNT","0.00",200);
@@ -686,7 +809,8 @@ class QuotationPostgresIT {
         var stored=json.readTree(db.queryForObject("select file_snapshot from quotation_confirmation where work_order_id=?::uuid and kind='CUSTOMER_SERVICE' order by created_at desc limit 1",String.class,id));
         assertThat(stored.path("amount").asText()).isEqualTo("18.00");assertThat(stored.path("lossFileId").asText()).isEqualTo(a.path("lossFileId").asText());
         assertThat(accepted.path("assessment").path("amount").asText()).isEqualTo("18.00");assertThat(accepted.path("confirmedAmount").asText()).isEqualTo("18.00");
-        assertThat(stored.path("financialBasis").path("profitAmount").asText()).isEqualTo("-12.00");
+        assertThat(stored.path("financialBasis").path("profitAmount").isNull()).isTrue();
+        assertThat(stored.path("financialBasis").path("rule").asText()).isEqualTo("ASSESSMENT_NEGOTIATED_PAY_V2");
         assertThat(accepted.path("status").asText()).isEqualTo("REPAIRING");
         upload(id,"LOSS_ASSESSMENT",null,409);
         assess(id,"19.00",409);start(id,200);

@@ -1,6 +1,19 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.evinsurance.platform.funds.infrastructure.FundsMapper">
+ <sql id="currentNegotiatedTarget">
+  AND NOT EXISTS (
+   SELECT 1 FROM quotation_context c JOIN quotation_confirmation q
+    ON q.work_order_id=c.work_order_id AND q.basis_version=c.basis_version AND q.kind='CUSTOMER_SERVICE'
+   WHERE c.work_order_id=t.work_order_id AND c.service_confirmed AND t.direction='PAY'
+    AND q.file_snapshot::jsonb->'financialBasis'->>'rule'='ASSESSMENT_NEGOTIATED_PAY_V2'
+    AND t.quotation_basis_version IS DISTINCT FROM c.basis_version
+  )
+ </sql>
+ <select id="target" resultType="map">
+  SELECT t.* FROM funds_target t WHERE t.work_order_id=#{id} AND t.direction=#{direction}
+  <include refid="currentNegotiatedTarget"/> ORDER BY t.id DESC LIMIT 1
+ </select>
  <sql id="scope">e.work_order_id=#{id}<if test="shop != null"> AND e.direction='PAY' AND e.shop_id=#{shop} AND e.assignment_version=#{assignment}</if></sql>
  <select id="net" resultType="java.math.BigDecimal">SELECT coalesce(sum(e.amount),0) FROM funds_entry e WHERE <include refid="scope"/> AND e.direction=#{direction} AND NOT EXISTS(SELECT 1 FROM funds_reversal r WHERE r.entry_id=e.id)</select>
  <select id="count" resultType="long">SELECT count(*) FROM funds_entry e WHERE <include refid="scope"/></select>
@@ -15,7 +28,8 @@
     coalesce(n.receive_net,0) receive_net,coalesce(n.pay_net,0) pay_net
    FROM work_order w LEFT JOIN net n ON n.work_order_id=w.id
    LEFT JOIN LATERAL(SELECT amount FROM funds_target WHERE work_order_id=w.id AND direction='RECEIVE' ORDER BY id DESC LIMIT 1) r ON true
-   LEFT JOIN LATERAL(SELECT amount FROM funds_target WHERE work_order_id=w.id AND direction='PAY' ORDER BY id DESC LIMIT 1) p ON true
+   LEFT JOIN LATERAL(SELECT t.amount FROM funds_target t WHERE t.work_order_id=w.id AND t.direction='PAY'
+    <include refid="currentNegotiatedTarget"/> ORDER BY t.id DESC LIMIT 1) p ON true
    WHERE w.status&lt;&gt;'DRAFT'
   ), rows AS (
    SELECT *,CASE WHEN receive_target IS NULL THEN 'UNSET' WHEN receive_target=receive_net THEN 'SETTLED' WHEN receive_net=0 THEN 'UNPAID' ELSE 'PARTIAL' END receive_status,
