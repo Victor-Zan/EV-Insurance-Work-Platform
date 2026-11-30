@@ -3153,3 +3153,12 @@ API用providerManaged=true和remaining=null表达本地不设累计上限、供�
 - 管理端 lint/typecheck/test 330项/build通过；随后只增加暂停父层繁忙批次和行高修复，最终定向11项通过并重新 lint/typecheck/build。H5 lint/typecheck/test76/build通过，/mobile/基路径保留。发布器14项检查通过。
 - 实际组件隔离浏览器：0.30/0.60/0.90km升序，页2末尾未知；翻页只有GET、三批处理全部25家；切换起点新轮次并改变首家；1440px列表行100px完整显示，390px无横向溢出。合成接口，无真实供应商调用或案件写入。
 - 当前交付：实现、验证、完整候选构建已准备。正式云端仍保持原5108f6b前端/49b3108后端；完整发布受信发布器仅接受GitHub当前main，本次主分支合入尚待明确授权，不绕过既有自动审批拒绝。
+
+
+### 2026-11-30 15:20 候选网点道路距离排序正式发布完成
+- 用户明确授权后，PR13快进合入main（GitHub已标记merged），main/云端管理端/后端/H5统一450cbe106e8b890f5abd58be2a07a0b4e9f185f8。GitHub完整验证46351459597全部成功。
+- 原受信发布器check/publish成功；完整候选包SHA256 bb36efd24e016e3d14b591a02286309550fbaa9a6e5de7e8d1474f01b7bd743c。正式回退备份 /var/backups/ev-insurance/remote-deployment/20261130-152025-450cbe106e8b，previous49b3108。
+- 公开17项页面/资源/认证检查、健康UP；线上WorkOrderDetailView-DxD03b2r.js与已验证构建摘要一致，确认含distance-queries及分批测距进度。
+- 55张业务表发布前后指纹全部一致，配置/迁移不变，数据库仍V42，服务active、维护解除；无正式案件测试写入或真实高德测试外呼。
+- 本机证据 C:/Users/Sherr/Documents/Codex/directory-distance-20261130/verification-summary.json；服务器摘要证据 /var/backups/ev-insurance/directory-distance-20261130。
+- 此记录单独保存为发布记录分支，main与已部署的450cbe1保持相同，避免为文档记录重复重启生产服务。
