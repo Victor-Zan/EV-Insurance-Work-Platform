@@ -119,6 +119,29 @@ class WorkshopDirectoryPostgresIT {
         verifyNoInteractions(provider);
     }
     private String sourceShopName(){return db.queryForObject("select name from repair_shop where id=?",String.class,sourceShop);}
+    @ParameterizedTest @ValueSource(booleans={false,true}) void pickupDistrictLocatesAndSortsWhileAccidentDistrictIsStillMissing(boolean cityOnly)throws Exception{
+        db.update("update work_order set accident_region_id=?,accident_address='合成学校入口',parking_region_id=null,parking_address=null,dispatch_address_confirmed=false where id=?",cityOnly?city:null,caseId);
+        var before=db.queryForMap("select version,accident_region_id,accident_address,parking_region_id,parking_address,dispatch_address_confirmed from work_order where id=?",caseId);
+        clearInvocations(provider);
+        var plan=postJson("/api/v1/maps/cases/"+caseId+"/automatic-dispatch",cs,Map.of("address","合成学校入口","corrected",true,"districtId",district,"requestKey",UUID.randomUUID()),null,200).path("data");
+        assertThat(plan.path("status").asString()).isEqualTo("NEEDS_REVIEW");assertThat(plan.path("message").asString()).contains("接车地点已定位").doesNotContain("无法唯一匹配");
+        assertThat(plan.path("parkingRegionId").asLong()).isEqualTo(district);assertThat(plan.hasNonNull("location")).isTrue();assertThat(plan.hasNonNull("accidentRegion")).isFalse();
+        verify(provider).resolve(argThat(a->a.districtAdcode().equals("440307")&&a.detail().equals("合成学校入口")));
+        var started=postJson(path()+"/distance-queries",cs,Map.of("planId",plan.path("id").asString()),null,200).path("data");var result=started;
+        while("RUNNING".equals(result.path("status").asString()))result=postJson(path()+"/distance-queries/"+started.path("queryId").asString()+"/advance",cs,Map.of("expectedProcessed",result.path("processed").asInt()),null,200).path("data");
+        assertThat(result.path("status").asString()).isEqualTo("READY");assertThat(result.path("shops").path("records").get(0).path("metres").asLong()).isPositive();assertThat(routes.get()).isPositive();
+        long previous=-1;for(var entry:result.path("shops").path("records")){long metres=entry.path("metres").asLong();assertThat(metres).isGreaterThanOrEqualTo(previous);previous=metres;}
+        var target=postJson(path()+"/prepare",cs,Map.of("sourceShopId",sourceShop),null,200).path("data").path("choices").get(0);
+        var rejected=postJson(path()+"/dispatch",cs,Map.of("planId",plan.path("id").asString(),"sourceShopId",sourceShop,"shopLocationToken",target.path("token").asString(),"verified",true),UUID.randomUUID().toString(),409);
+        assertThat(rejected.path("code").asString()).isEqualTo("MAP_ACCIDENT_REGION_REQUIRED");
+        postJson("/api/v1/maps/cases/"+caseId+"/automatic-dispatch/"+plan.path("id").asString()+"/dispatch",cs,Map.of("shopId",shops.get(0)),UUID.randomUUID().toString(),409);
+        assertThat(db.queryForMap("select version,accident_region_id,accident_address,parking_region_id,parking_address,dispatch_address_confirmed from work_order where id=?",caseId)).isEqualTo(before);assertThat(assignments()).isZero();
+    }
+    @Test void missingAccidentRegionDoesNotAcceptAnInvalidPickupDistrict()throws Exception{
+        db.update("update work_order set accident_region_id=null,accident_address='合成学校入口' where id=?",caseId);clearInvocations(provider);
+        var result=postJson("/api/v1/maps/cases/"+caseId+"/automatic-dispatch",cs,Map.of("address","合成学校入口","corrected",true,"districtId",city,"requestKey",UUID.randomUUID()),null,200).path("data");
+        assertThat(result.path("status").asString()).isEqualTo("NEEDS_REVIEW");assertThat(result.hasNonNull("location")).isFalse();verify(provider,never()).resolve(any());verify(provider,never()).locate(any());verify(provider,never()).driving(any(),any(),anyInt());assertThat(assignments()).isZero();
+    }
     @Test void disabledDirectoryCandidatesAreSearchableWithoutChangingEligibilityOrCallingProvider()throws Exception{
         clearInvocations(provider);
         var response=mvc.perform(get(path()).param("query","合成电动车维修").param("size","1").header("Authorization","Bearer "+cs)).andExpect(status().isOk()).andReturn().getResponse();

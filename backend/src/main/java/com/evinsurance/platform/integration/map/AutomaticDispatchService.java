@@ -60,8 +60,10 @@ public class AutomaticDispatchService {
         p.simulation=simulations.enabled();p.accidentAddress=accidentEdited?input.address().trim():null;
         try{
             // Accident eligibility always comes from original facts, never from a moved pickup point.
-            p.accidentDistrict=district(p.accidentAddress!=null?p.accidentAddress:"ACCIDENT_SUPPLEMENT".equals(source)?address:order.accidentAddress(),order.accidentRegionId());
-            Long parkingContext="SAVED_PARKING".equals(source)?order.parkingRegionId():input.corrected()?input.districtId():Long.valueOf(p.accidentDistrict);
+            boolean accidentRegionPending=false;
+            try{p.accidentDistrict=district(p.accidentAddress!=null?p.accidentAddress:"ACCIDENT_SUPPLEMENT".equals(source)?address:order.accidentAddress(),order.accidentRegionId());}
+            catch(ApiException failure){if(!"MAP_REGION_REQUIRED".equals(failure.code()))throw failure;accidentRegionPending=true;}
+            Long parkingContext="SAVED_PARKING".equals(source)?order.parkingRegionId():input.corrected()?input.districtId():p.accidentDistrict==0?order.accidentRegionId():Long.valueOf(p.accidentDistrict);
             p.parkingDistrict=district(address,parkingContext);
             var expected=locations.address(p.parkingDistrict,address);
             List<MapLocationService.Choice> choices=input.point()==null?locations.resolve(p.parkingDistrict,address):locations.selectedPoint(p.parkingDistrict,input.point());
@@ -77,6 +79,7 @@ public class AutomaticDispatchService {
             if(candidate.mock())throw ApiException.conflict("MAP_MOCK_LOCATION","当前为Mock定位，请使用人工流程；不能作为真实道路推荐");
             if(candidate.address()==null||candidate.address().length()>255)throw ApiException.invalid("定位地址过长，请更正接车位置");
             p.location=candidate;
+            if(accidentRegionPending)throw ApiException.conflict("MAP_ACCIDENT_REGION_REQUIRED","接车地点已定位，可继续查看网点距离；请补充实际事故区县后再派单");
             if(p.simulation){
                 p.recommendation=simulations.query(caseId,order.version(),candidate);ensureCurrent(p);p.comparisonComplete=p.recommendation.complete();
                 p.status=p.approximate?"APPROXIMATE":p.recommendation.complete()?"READY":"PARTIAL";
