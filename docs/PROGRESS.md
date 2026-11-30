@@ -3200,3 +3200,9 @@ API用providerManaged=true和remaining=null表达本地不设累计上限、供�
 - 管理端 npm.cmd run lint、typecheck、test（343 项）、build 通过。浏览器用上述道路定位样例和合成工单验证查询、事故区县核对、选店和派单，在普通目录和本机模拟网点模式均成功进入待网点接单。
 - 后端 Java 21 执行 mvnw.cmd -o -B -ntp -Ppostgres-it verify（定向 MapMigrationPostgresIT、MapRecommendationPostgresIT、WorkshopDirectoryPostgresIT），173 项单元和 48 项 PostgreSQL 集成通过，无跳过。Flyway 校验和构建通过。
 - 用户确认只修复本地。本机 5173 仍代理到 8080。只更新本机运行包中的派单地图类和网点目录 Mapper，并保留原程序的全部 49 份 SQL 资源。先备份旧包和本地 public schema，再由原守护启动新版。管理端代理和后端健康检查通过，运行中的 OpenAPI 确认三字地点关键词和新测距接口。Flyway 历史摘要一致。安装信息见 tmp/pickup-local-runtime/install.json。正式系统仍使用现有发布版本。
+
+### 2026-11-30 队友整版完整云端发布（验证准备）
+- 用户明确授权完整部署队友最新整版，覆盖此前“保留云端现状”的决定。代码基线main=f0362c3，云端当前ab9c337；本分支仅补充发布记录，不更改应用功能。
+- 范围：接车独立定位/三字地点、管理端界面及资金低核损协商应付规则整版；新增V43列与资金分析视图。保留真实配置、附件及历史业务资料。
+- 验收：后端单元及完整PostgreSQL集成、管理端/H5全套检查与构建、发布器检查通过；同一最终JAR在服务器私有克隆数据库演练V42→V43，旧业务字段值不变、新列约束/分析视图及回退路径验证；备份后沿用原受信发布器激活，再核对公网、版本和业务数据。
+- 计划：先验证并构建候选；执行服务器隔离迁移演练并生成匹配最终JAR的root演练证据；验证main无并发变化后合入发布记录并完整部署，保留备份/恢复证据。此前独立7cbd98e补丁不再使用。
