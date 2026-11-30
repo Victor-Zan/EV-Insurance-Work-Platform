@@ -254,7 +254,7 @@ class WechatIdentityPostgresIT {
         var isolated=new JdbcTemplate(source);
         isolated.update("INSERT INTO app_user(username,display_name,password_hash) VALUES('preserved','Synthetic preserved account','not-a-real-password')");
         Flyway after=Flyway.configure().dataSource(url,username,password).schemas(schema).defaultSchema(schema).load();
-        assertThat(after.migrate().migrationsExecuted).isEqualTo(2);after.validate();flyway.validate();
+        assertThat(after.migrate().migrationsExecuted).isEqualTo(3);after.validate();flyway.validate();
         assertThat(isolated.queryForObject("SELECT count(*) FROM app_user WHERE username='preserved'",Long.class)).isEqualTo(1);
         var user=create("OWNER",false);bind(user,identity());long id=user.path("id").asLong();
         UUID binding=db.queryForObject("SELECT id FROM wechat_identity_binding WHERE user_id=?",UUID.class,id);
