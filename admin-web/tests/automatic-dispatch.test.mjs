@@ -220,3 +220,10 @@ test('a completed user edit replaces an expired pickup attempt even when the fin
  t.mock.timers.enable({apis:['setTimeout']});f.state.changeAddress(f.state.address);t.mock.timers.tick(900);await settle()
  assert.equal(f.calls.at(-1)[2].retry,true);assert.equal(f.state.plan.status,'READY');assert.ok(f.state.plan.location)
 })
+
+
+test('Chinese IME composition does not resolve preedit text and submits only the confirmed address',async t=>{
+ const f=mount(t,async()=>ready(),{order:{accidentRegionId:3}});await settle();t.mock.timers.enable({apis:['setTimeout']})
+ f.state.startComposition();f.state.changeAddress('zhongwen尚未选字');t.mock.timers.tick(2000);await f.state.prepare();await settle();assert.equal(f.calls.length,1)
+ f.state.finishComposition('合成学校北门');t.mock.timers.tick(900);await settle();assert.equal(f.calls.length,2);assert.equal(f.calls.at(-1)[2].address,'合成学校北门')
+})

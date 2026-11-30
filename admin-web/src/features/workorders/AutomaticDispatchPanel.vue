@@ -83,7 +83,7 @@ async function choosePlace(choice:PlaceChoice){
  pickPoint(choice.candidate.point);await prepare(true)
 }
 const canDispatch=computed(()=>!busy.value&&!submitting.value&&!expired.value&&Boolean(plan.value?.location)&&Boolean(selected.value)&&selectedShop.value?.status==='READY'&&selectedShop.value.metres!=null&&Boolean(plan.value&&['READY','PARTIAL','APPROXIMATE'].includes(plan.value.status)))
-let generation=0,lastSubmitted='',restoredPlanId:string|undefined,disposed=false,pollTimer:ReturnType<typeof setTimeout>|undefined,clockTimer:ReturnType<typeof setInterval>|undefined,pickupTimer:ReturnType<typeof setTimeout>|undefined
+let composing=false,generation=0,lastSubmitted='',restoredPlanId:string|undefined,disposed=false,pollTimer:ReturnType<typeof setTimeout>|undefined,clockTimer:ReturnType<typeof setInterval>|undefined,pickupTimer:ReturnType<typeof setTimeout>|undefined
 function persist(){
  const draft:Draft={address:address.value,corrected:corrected.value,city:city.value,districtId:districtId.value,point:point.value,selected:selected.value,planId:plan.value?.id,requestKey:requestKey.value,expires:Date.now()+600000}
  try{sessionStorage.setItem(storageKey.value,JSON.stringify(draft))}catch{/* Server deduplication remains authoritative when browser storage is unavailable. */}
@@ -94,9 +94,11 @@ function restore(){
 function invalidate(){clearTimeout(pickupTimer);generation++;clearPlaces();clearTimeout(pollTimer);busy.value=false;lastSubmitted='';restoredPlanId=undefined;plan.value=undefined;selected.value=undefined;selectedShop.value=undefined;error.value='';persist()}
 function changeAddress(value:string){editing.value=true;corrected.value=true;address.value=value;inferRegion();point.value=undefined;invalidate();queuePickup()}
 function pickPoint(value:Point){editing.value=true;corrected.value=true;point.value=value;invalidate();queuePickup()}
+function startComposition(){composing=true;clearTimeout(pickupTimer)}
+function finishComposition(value:string){composing=false;changeAddress(value)}
 function queuePickup(){
  clearTimeout(pickupTimer)
- if(submitting.value||address.value.trim().length<4||city.value&&!districtId.value)return
+ if(composing||submitting.value||address.value.trim().length<4||city.value&&!districtId.value)return
  pickupTimer=setTimeout(()=>void prepare(true),900)
 }
 function choose(shop:Shop){if(busy.value||expired.value||shop.status!=='READY'||shop.metres==null)return;selected.value=shop.shopId;selectedShop.value=shop;persist()}
@@ -128,7 +130,7 @@ async function poll(id:string,requestGeneration:number){
 }
 async function prepare(retry=false){
  clearTimeout(pickupTimer)
- if(submitting.value||address.value.trim().length<4)return
+ if(composing||submitting.value||address.value.trim().length<4)return
  if(city.value&&!districtId.value){error.value='请选择接车区县';return}
  const identity=JSON.stringify([props.order.version,address.value.trim(),corrected.value,districtId.value,point.value])
  if(!retry&&lastSubmitted===identity)return
@@ -177,7 +179,7 @@ onUnmounted(()=>{disposed=true;generation++;clearTimeout(pollTimer);clearInterva
    <form class="pickup-fields" @submit.prevent="prepare(true)">
     <label>城市<select :value="city" :disabled="submitting||regionLoading" aria-label="接车城市" @change="changeCity(($event.target as HTMLSelectElement).value)"><option value="">请选择城市</option><option v-for="item in cities" :key="item" :value="item">{{ item }}</option></select></label>
     <label>区县<select :value="districtId??''" :disabled="submitting||regionLoading||!city" aria-label="接车区县" @change="changeDistrict(($event.target as HTMLSelectElement).value)"><option value="">请选择区县</option><option v-for="item in districts" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
-    <label class="pickup-address" for="automatic-pickup">接车地址<input id="automatic-pickup" :value="address" :disabled="submitting" maxlength="200" placeholder="输入接车道路、门牌或地标" @input="changeAddress(($event.target as HTMLInputElement).value)"></label>
+    <label class="pickup-address" for="automatic-pickup">接车地址<input id="automatic-pickup" :value="address" :disabled="submitting" maxlength="200" placeholder="输入接车道路、门牌或地标" @input="changeAddress(($event.target as HTMLInputElement).value)" @compositionstart="startComposition" @compositionend="finishComposition(($event.target as HTMLInputElement).value)"></label>
     <button class="dispatch-confirm" type="submit" :disabled="busy||submitting||address.trim().length<4">{{ busy?'正在定位…':'搜索位置' }}</button>
    </form>
    <p v-if="regionError" class="failure" role="alert">{{ regionError }} <button type="button" @click="loadRegions">重试读取区域</button></p>
