@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import InvitationResult,{type Invitation} from '@/features/account/InvitationResult.vue'
 import { onMounted, reactive, ref } from 'vue'
-import { ElAlert, ElButton, ElInput, ElSelect, ElOption, ElTable, ElTableColumn, ElPagination, ElCard, ElDialog, ElCheckbox, ElCheckboxGroup } from 'element-plus'
+import { ElAlert, ElButton, ElInput, ElSelect, ElOption, ElTable, ElTableColumn, ElPagination, ElCard, ElDialog, ElCheckbox, ElCheckboxGroup, ElRadio, ElRadioGroup } from 'element-plus'
 import { httpClient } from '@/shared/http/client'
 import type { ApiResponse, Page } from '@/shared/http/create-client'
 import type { Role, User } from '@/shared/auth/session'
 const users = ref<User[]>([]), total = ref(0), page = ref(1), error = ref(''), message = ref(''), busy = ref(false)
-const create = reactive({ username: '', displayName: '', password: '', role: 'CUSTOMER_SERVICE' as Role, shopId: '', newTestShop: true, testShopNumber: '', ownerPhone: '' })
+const create = reactive({ username: '', displayName: '', password: '', role: 'CUSTOMER_SERVICE' as Role, shopId: '', shopMode: 'TEST' as 'TEST' | 'EXISTING', testShopNumber: '', ownerPhone: '' })
 const createRoleOptions = [
   { value: 'ADMIN', label: 'ADMIN' },
   { value: 'CUSTOMER_SERVICE', label: '客服账号' },
@@ -37,9 +37,10 @@ async function submitCreate() {
   await run(async () => {
     try {
       const isShop = create.role === 'REPAIR_SHOP'
-      const testShopNumber = isShop && create.newTestShop ? create.testShopNumber.trim() : null
+      const testShopNumber = isShop && create.shopMode === 'TEST' ? create.testShopNumber.trim() : null
       if (testShopNumber !== null && !/^[0-9]{1,18}$/.test(testShopNumber)) throw Error('请输入 1 至 18 位数字的自定义网点编号')
-      const shopId = isShop && !create.newTestShop ? Number(create.shopId) : null
+      const shopId = isShop && create.shopMode === 'EXISTING' ? Number(create.shopId) : null
+      if (shopId !== null && (!Number.isSafeInteger(shopId) || shopId < 1)) throw Error('请输入已启用网点的系统 ID')
       invitation.value=(await httpClient.post('/admin/account-invitations/accounts',{
         username:create.username, displayName:create.displayName, role:create.role, shopId, testShopNumber,
       })).data.data
@@ -61,13 +62,16 @@ onMounted(() => { void run(load) })
     <ElAlert v-if="error" :title="error" type="error" :closable="false" role="alert" />
     <ElAlert v-if="message" :title="message" type="success" :closable="false" />
     <ElCard shadow="never"><h2>创建账号</h2><form @submit.prevent="submitCreate">
-      <label>账号<ElInput v-model="create.username" autocomplete="off" /></label><label>显示名<ElInput v-model="create.displayName" /></label>
+      <label>账号<ElInput v-model="create.username" autocomplete="off" placeholder="输入未使用的登录账号" /></label><label>显示名<ElInput v-model="create.displayName" /></label>
       <p>管理端账号沿用邀请开通；小程序用户直接微信登录，网点身份在下方账号列表按 ID 设置。</p>
       <label>角色<ElSelect v-model="create.role"><ElOption v-for="role in createRoleOptions" :key="role.value" :label="role.label" :value="role.value" /></ElSelect></label>
       <template v-if="create.role === 'REPAIR_SHOP'">
-        <ElCheckbox v-model="create.newTestShop">按显示名新建测试网点</ElCheckbox>
-        <label v-if="create.newTestShop">自定义网点编号<ElInput v-model="create.testShopNumber" inputmode="numeric" maxlength="18" placeholder="输入任意未用过的数字编号" /></label>
-        <label v-else>已有网点 ID<ElInput v-model="create.shopId" inputmode="numeric" /></label>
+        <ElRadioGroup v-model="create.shopMode" aria-label="网点归属" :disabled="busy" @change="error = ''">
+          <ElRadio value="TEST">新建测试网点</ElRadio>
+          <ElRadio value="EXISTING">绑定已有网点</ElRadio>
+        </ElRadioGroup>
+        <label v-if="create.shopMode === 'TEST'">自定义网点编号<ElInput v-model="create.testShopNumber" inputmode="numeric" maxlength="18" placeholder="输入未用过的数字，如 111" /></label>
+        <label v-else>已有网点 ID<ElInput v-model="create.shopId" inputmode="numeric" placeholder="填写已启用网点的系统 ID" /></label>
       </template>
       <label v-if="create.role === 'OWNER'">车主手机号（用于工单精确匹配）<ElInput v-model="create.ownerPhone" maxlength="32" /></label>
       <ElButton type="primary" native-type="submit" :disabled="busy">创建</ElButton>
@@ -85,4 +89,4 @@ onMounted(() => { void run(load) })
     <InvitationResult :invitation="invitation" @close="invitation=undefined"/>
   </main>
 </template>
-<style scoped>form { display: flex; flex-wrap: wrap; align-items: end; gap: 16px; } label:not(.el-checkbox) { display:grid;gap:6px;width:220px;max-width:100%; } .el-card { margin: 24px 0; } .admin-surface h2{margin-top:0}.admin-surface :deep(.el-pagination){justify-content:flex-end;margin-top:16px}@media(max-width:640px){form{align-items:stretch}label:not(.el-checkbox){width:100%}}</style>
+<style scoped>form { display: flex; flex-wrap: wrap; align-items: end; gap: 16px; } label:not(.el-checkbox):not(.el-radio) { display:grid;gap:6px;width:220px;max-width:100%; } .el-card { margin: 24px 0; } .admin-surface h2{margin-top:0}.admin-surface :deep(.el-pagination){justify-content:flex-end;margin-top:16px}@media(max-width:640px){form{align-items:stretch}label:not(.el-checkbox):not(.el-radio){width:100%}}</style>

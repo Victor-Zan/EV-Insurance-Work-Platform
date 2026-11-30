@@ -3208,6 +3208,23 @@ API用providerManaged=true和remaining=null表达本地不设累计上限、供�
 - 管理端 `npm.cmd run lint`、`npm.cmd run typecheck`、`npm.cmd test`（343 项）和 `npm.cmd run build` 均通过。定向核对创建表单的中文选项、自填编号、已有网点及客服请求，全部通过。
 - 后端 Java 21 执行 `mvnw.cmd -o -B -ntp -Dit.test=AccountActivationPostgresIT,IdentityPostgresIT,WechatIdentityPostgresIT -Ppostgres-it verify`。173 项单元测试、37 项隔离 PostgreSQL 集成测试、Flyway V43 验证和构建全部通过。覆盖自填编号与已有系统 ID 相同、非管理员拒绝、重复编号冲突、失败回滚、邀请激活和网点登录。
 
+### 2026-11-30 本机建号复核
+
+- 只读确认正式站公开版本为 `8a57afe`。以该版本和其上的建号补丁 `890c3ad` 为源码基线，在本地继续调整建号表单和相应接口。
+- 本机 Vite 原先已提供新版表单，常驻 8080 的旧 JAR 仍只认已有网点 ID。表单改为默认选中「新建测试网点」，并明确列出「绑定已有网点」；已有 ID 无效时提示正确入口。为建号请求指定独立 OpenAPI 模型名称，便于核对运行中的接口契约。
+- 管理端 `npm.cmd run lint`、`npm.cmd run typecheck`、`npm.cmd test`（343 项）、`npm.cmd run build` 和建号表单定向验证通过。后端 Java 21 执行 `mvnw.cmd -o -B -ntp -Dit.test=AccountActivationPostgresIT,IdentityPostgresIT -Ppostgres-it verify` 通过，含 173 项单元测试、23 项 PostgreSQL 集成测试、Flyway V43 校验和打包。邀请建号、绑定、激活和网点登录在隔离数据库验证。
+- 本机常驻 JAR 已备份，仅更新建号相关类，49 份 SQL 资源逐份摘要一致。首次文件替换遇到 Windows 占用并恢复旧服务，重新切换成功。5173 提供新版表单且代理健康，8080 的运行中 OpenAPI 已声明 `testShopNumber`，本机 Flyway 仍为 V40、启动无需迁移。原 JAR 在 `tmp/test-shop-account-local/before-20261130-221908`，安装回执为 `tmp/test-shop-account-local/install.json`。本轮交付本机试用，由用户确认后再发布。
+
+### 2026-11-30 本机建号重名提示
+
+- 只读核实本机登录账号 `111` 已存在，自定义测试网点编号 `111` 可用。通过 5173 代理重放截图请求，复现 409 通用冲突；在账号写入锁内增加登录名检查，返回 `USERNAME_TAKEN` 和明确中文提示。隔离回归覆盖重名时回滚同事务创建的测试网点。表单注明登录账号须未使用，并修复两个网点归属选项因标签样式而分行的问题。
+- 管理端 `npm.cmd run lint`、`npm.cmd run typecheck`、`npm.cmd run test`、`npm.cmd run build` 均通过。后端 Java 21 执行 `mvnw.cmd -o -B -ntp -Dit.test=AccountActivationPostgresIT -Ppostgres-it verify` 通过，含 173 项单元、12 项集成测试、Flyway V43 校验和打包。
+- 本机后端仅替换建号应用服务类，49 份 SQL 资源逐份一致，Flyway V40 启动无需迁移，管理端代理健康。用同样的输入重放后收到 `409 USERNAME_TAKEN` 和「登录账号已存在，请换一个账号」，只读回查确认编号 `111` 仍可用。旧包及安装回执保存在 `tmp/test-shop-account-conflict`。本轮仅本机验证。
+
+### 2026-11-30 管理端建号试用版发布
+
+- 用户完成本机试用后确认发布。公开版本端点确认发布前基线为 `8a57afe`，远端 main 为此前的建号补丁 `890c3ad`。此次提交上传经本机验证的表单和建号提示修复，沿用既有正式发布流程。验收以 GitHub 工作流成功、线上版本与本次提交一致、管理端及移动入口资源与健康接口可访问为准。
+
 ### 2026-11-30 队友整版完整云端发布（验证准备）
 - 用户明确授权完整部署队友最新整版，覆盖此前“保留云端现状”的决定。代码基线main=f0362c3，云端当前ab9c337；本分支仅补充发布记录，不更改应用功能。
 - 范围：接车独立定位/三字地点、管理端界面及资金低核损协商应付规则整版；新增V43列与资金分析视图。保留真实配置、附件及历史业务资料。

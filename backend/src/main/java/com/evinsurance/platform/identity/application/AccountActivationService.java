@@ -11,6 +11,7 @@ import com.evinsurance.platform.foundation.api.ApiException;
 import com.evinsurance.platform.organization.api.OrganizationRequests;
 import com.evinsurance.platform.organization.application.OrganizationService;
 import com.evinsurance.platform.workorder.infrastructure.WorkOrderMapper;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.*;
 import java.time.Instant;
 import java.nio.charset.StandardCharsets;
@@ -22,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AccountActivationService {
+    @Schema(name = "PrepareInvitedAccount")
     public record Prepare(String username,String displayName,Role role,Long shopId,String testShopNumber){}
     public record OwnerRequest(Long expectedVersion,boolean verified,String reason,Long existingOwnerId){}
     public record Invitation(long userId,String username,String url,Instant expiresAt,boolean alreadyActive){
@@ -47,7 +49,7 @@ public class AccountActivationService {
             }
         } else if (request.role() == Role.REPAIR_SHOP && !Boolean.TRUE.equals(db.queryForObject(
                 "SELECT EXISTS(SELECT 1 FROM repair_shop WHERE id=? AND enabled)", Boolean.class, shopId))) {
-            throw ApiException.invalid("请选择有效合作网点");
+            throw ApiException.invalid("未找到此 ID 对应的已启用网点。试用请选「新建测试网点」并填写自定义编号");
         }
         limits.take("prepare:"+CurrentUser.require().id(),20);
         if (testShopNumber != null) {
@@ -61,6 +63,11 @@ public class AccountActivationService {
             } catch (DuplicateKeyException error) {
                 throw ApiException.conflict("TEST_SHOP_NUMBER_TAKEN", "测试网点编号已使用，请填写其他编号");
             }
+        }
+        users.lockOwnerMatching();
+        if (Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM app_user WHERE username=?)",
+                Boolean.class, request.username()))) {
+            throw ApiException.conflict("USERNAME_TAKEN", "登录账号已存在，请换一个账号");
         }
         var user=userService.create(new IdentityRequests.CreateUser(request.username(),request.displayName(),token(),Set.of(request.role()),shopId,null));
         users.markPending(user.id());return issue(user.id());

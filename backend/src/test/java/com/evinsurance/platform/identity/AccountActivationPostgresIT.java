@@ -112,9 +112,14 @@ class AccountActivationPostgresIT {
         call(endpoint, admin, second, 400);
     }
 
-    @Test void testShopIsRolledBackIfAccountCreationFails() throws Exception {
-        call("/admin/account-invitations/accounts", admin, Map.of("username", "dev_admin", "displayName", "重复账号",
-            "role", "REPAIR_SHOP", "testShopNumber", "009876"), 409);
+    @Test void duplicateUsernameReportsTheFieldAndRollsBackTheTestShop() throws Exception {
+        var body = Map.of("username", "dev_admin", "displayName", "重复账号",
+            "role", "REPAIR_SHOP", "testShopNumber", "009876");
+        mvc.perform(post("/api/v1/admin/account-invitations/accounts").header("Authorization", "Bearer " + admin)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body)))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("USERNAME_TAKEN"))
+            .andExpect(jsonPath("$.message").value("登录账号已存在，请换一个账号"));
         assertThat(db.queryForObject("SELECT count(*) FROM repair_shop WHERE code='TEST-ACCOUNT-009876'", Long.class)).isZero();
     }
 
@@ -212,7 +217,10 @@ class AccountActivationPostgresIT {
         flyway.validate();assertThat(flyway.info().current().getVersion().toString()).isEqualTo("43");
         mvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
             .andExpect(jsonPath("$.paths['/api/v1/auth/activation/complete'].post.responses['429']").exists())
-            .andExpect(jsonPath("$.paths['/api/v1/admin/account-invitations/accounts'].post.security[0].bearerAuth").exists());
+            .andExpect(jsonPath("$.paths['/api/v1/admin/account-invitations/accounts'].post.security[0].bearerAuth").exists())
+            .andExpect(jsonPath("$.paths['/api/v1/admin/account-invitations/accounts'].post.requestBody.content['application/json'].schema['$ref']")
+                .value("#/components/schemas/PrepareInvitedAccount"))
+            .andExpect(jsonPath("$.components.schemas.PrepareInvitedAccount.properties.testShopNumber.type").value("string"));
     }
     @Test void backendRateLimitsVerificationAndTargetResends() throws Exception {
         for(int i=0;i<20;i++)call("/auth/activation/inspect",null,Map.of("token","forged"),409);
