@@ -11,6 +11,7 @@
     <if test="query != ''">AND strpos(lower(s.name||' '||coalesce(s.address,'')||' '||coalesce(s.contact_phone,'')),lower(#{query}))&gt;0</if>
   </sql>
   <select id="count" resultType="long">SELECT count(*) <include refid="source"/><include refid="filter"/></select>
+  <select id="revision" resultType="string">SELECT md5(coalesce(string_agg(concat_ws(':',s.id,s.name,s.address,s.contact_phone,d.id), '|' ORDER BY s.id),'')) <include refid="source"/></select>
   <select id="rows" resultType="com.evinsurance.platform.integration.map.WorkshopDirectoryService$Entry">
     SELECT s.id,s.name,s.address,s.contact_phone,d.id AS district_id,d.name AS district
     <include refid="source"/><include refid="filter"/> ORDER BY s.name,s.id LIMIT #{size} OFFSET #{offset}

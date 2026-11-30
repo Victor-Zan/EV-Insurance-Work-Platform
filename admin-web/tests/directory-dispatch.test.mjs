@@ -8,8 +8,9 @@ import * as Vue from 'vue'
 const settle=async()=>{await Vue.nextTick();await new Promise(resolve=>setImmediate(resolve));await Vue.nextTick()}
 const entry={id:22,name:'【待核验】合成维修门店',address:'广东省深圳市龙岗区合成地址10号',districtId:7,district:'龙岗区',contactPhone:null}
 const choice={token:'synthetic-location',candidate:{address:entry.address,point:{latitude:22.6,longitude:114.2},status:'REQUIRES_CONFIRMATION',mock:false}}
-function mount(t,post=async()=>({choices:[choice]}),overrides={}){
- const calls=[],events=[],client={get:async(...args)=>{calls.push(['get',...args]);return {data:{data:{records:[entry],total:2718}}}},post:async(...args)=>{calls.push(['post',...args]);return {data:{data:await post(...args)}}}}
+const distanceResult=(extra={})=>({queryId:'synthetic-distances',status:'READY',processed:1,total:1,message:'',expiresAt:new Date(Date.now()+7200000).toISOString(),shops:{page:1,size:20,total:2718,records:[{...entry,metres:1234,distanceStatus:'READY'}]},...extra})
+function mount(t,post=async()=>({choices:[choice]}),overrides={},distance={}){
+ const calls=[],events=[];let distanceValue=distanceResult();const client={get:async(...args)=>{calls.push(['get',...args]);return {data:{data:args[0].includes('/distance-queries/')?(distance.get?await distance.get(...args):distanceValue):{records:[entry],total:2718}}}},post:async(...args)=>{calls.push(['post',...args]);return {data:{data:args[0].includes('/distance-queries')?(distanceValue=distance.post?await distance.post(...args):distanceResult()):await post(...args)}}}}
  const {descriptor}=parse(readFileSync(new URL('../src/features/workorders/DirectoryDispatchPanel.vue',import.meta.url),'utf8'))
  let code=ts.transpileModule(compileScript(descriptor,{id:'directory-test'}).content,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText
  code=code.replace(/import\s*\{([^}]+)\}\s*from\s*['"]vue['"];?/g,(_,names)=>`const {${names.replace(/\s+as\s+/g,':')}}=Vue;`)
@@ -60,4 +61,45 @@ test('a mock or unusable location cannot enable the simplified final action',asy
   const f=mount(t,async()=>({choices:[{...choice,candidate}]}));await settle();await f.state.choose(entry);await settle();
   assert.equal(f.state.canDispatch,false);await f.state.dispatch();assert.equal(f.calls.filter(c=>c[1].endsWith('/dispatch')).length,0);
  }
+})
+
+
+test('pickup starts full road comparison and paging only reads the same distance query',async t=>{
+ const f=mount(t);await settle()
+ const start=f.calls.find(c=>c[1].endsWith('/distance-queries'));assert.deepEqual(start[2],{planId:'synthetic-plan'})
+ assert.equal(f.state.distanceLabel(f.state.rows[0]),'1.23 km')
+ f.state.query='福田';await f.state.search(2)
+ assert.match(f.calls.at(-1)[1],/distance-queries\/synthetic-distances$/);assert.equal(f.calls.at(-1)[2].params.page,2);assert.equal(f.calls.at(-1)[2].params.query,'福田')
+ assert.equal(f.calls.filter(c=>c[0]==='post').length,1)
+})
+
+test('road batches carry the expected cursor and stop when a provider block is returned',async t=>{
+ const f=mount(t,undefined,{}, {post:async path=>path.endsWith('/advance')?distanceResult({status:'BLOCKED',processed:0,message:'高德调用额度不足'}):distanceResult({status:'RUNNING',processed:0})});await settle()
+ await f.state.advanceDistances();assert.equal(f.state.comparison.status,'BLOCKED');assert.match(f.state.comparison.message,/额度/)
+ const advance=f.calls.find(c=>c[1].endsWith('/advance'));assert.deepEqual(advance[2],{expectedProcessed:0,resume:false})
+ const before=f.calls.length;await f.state.advanceDistances();assert.equal(f.calls.length,before)
+ await f.state.resumeDistances();assert.equal(f.calls.at(-1)[2].resume,true)
+})
+
+test('a new pickup rejects a late old batch and rebinds the complete comparison',async t=>{
+ let finish
+ const f=mount(t,undefined,{}, {post:async(path,body)=>path.endsWith('/advance')?new Promise(resolve=>{finish=resolve}):distanceResult({status:body.planId==='replacement-plan'?'READY':'RUNNING',processed:0,queryId:body.planId})});await settle()
+ const old=f.state.advanceDistances();f.props.planId='replacement-plan';await settle()
+ finish(distanceResult({queryId:'old-plan',status:'READY'}));await old
+ assert.equal(f.state.comparison.queryId,'replacement-plan');assert.equal(f.state.selected,undefined)
+})
+
+test('a search changed during a road batch is refreshed from its current filter without another geocode batch',async t=>{
+ let finish
+ const f=mount(t,undefined,{}, {post:async path=>path.endsWith('/advance')?new Promise(resolve=>{finish=resolve}):distanceResult({status:'RUNNING',processed:0})});await settle()
+ const batch=f.state.advanceDistances();f.state.query='宝安';await f.state.search(2)
+ finish(distanceResult({status:'READY',processed:1}));await batch
+ assert.equal(f.calls.at(-1)[0],'get');assert.equal(f.calls.at(-1)[2].params.query,'宝安');assert.equal(f.calls.at(-1)[2].params.page,2)
+ assert.equal(f.calls.filter(c=>c[1].endsWith('/advance')).length,1)
+})
+
+
+test('pickup relocation pauses automatic road batches while the parent is busy',async t=>{
+ const f=mount(t,undefined,{}, {post:async()=>distanceResult({status:'RUNNING',processed:0})});await settle()
+ f.props.disabled=true;await settle();const before=f.calls.length;await f.state.advanceDistances();assert.equal(f.calls.length,before)
 })

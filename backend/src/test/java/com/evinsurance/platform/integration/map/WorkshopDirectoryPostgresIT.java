@@ -19,6 +19,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.*;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.*;
@@ -40,10 +41,12 @@ class WorkshopDirectoryPostgresIT {
         for(String role:List.of("ADMIN","CUSTOMER_SERVICE","REPAIR_SHOP","OWNER"))r.add("DEV_"+role+"_PASSWORD",()->PASSWORD);
     }
     @MockitoBean MapProvider provider;
+    @MockitoSpyBean WorkshopDirectoryDistanceService distances;
     @Autowired MockMvc mvc;@Autowired ObjectMapper json;@Autowired JdbcTemplate db;@Autowired Flyway flyway;@Autowired MapRecommendationService recommendations;@Autowired MapLocationService mapLocations;
     private long sourceShop;
     private String admin,cs,shop,owner;private long province,city,district,model,actor;private UUID caseId;private final List<Long> shops=new ArrayList<>();private AtomicInteger routes;
     @BeforeEach void setup() throws Exception {
+        doNothing().when(distances).pace();
         simulationEnabled=false;
         db.update("update repair_shop set name='开发模拟维修网点' where code='DEV-SHOP'");
         db.update("update repair_shop set code='HIST-SIM-'||id,name='历史合成模拟目的地',enabled=false where code like 'DEV-SIM-%'");
@@ -98,6 +101,24 @@ class WorkshopDirectoryPostgresIT {
         return new HashMap<>(Map.of("planId",p.path("id").asString(),"sourceShopId",sourceShop,"shopLocationToken",target.path("token").asString(),"verified",true,"confirmPossibleDuplicate",true,"duplicateReason","合成独立验证"));
     }
     private long assignments(){return db.queryForObject("select count(*) from work_order_assignment where work_order_id=?",Long.class,caseId);}
+    @Test void distanceComparisonIsReadOnlyOwnedVersionedAndPagedAfterDrivingSort()throws Exception{
+        var p=plan();clearInvocations(provider);
+        for(String denied:List.of(shop,owner))postJson(path()+"/distance-queries",denied,Map.of("planId",p.path("id").asString()),null,403);
+        var started=postJson(path()+"/distance-queries",cs,Map.of("planId",p.path("id").asString()),null,200).path("data");
+        verifyNoInteractions(provider);String id=started.path("queryId").asString();var result=started;
+        while("RUNNING".equals(result.path("status").asString()))result=postJson(path()+"/distance-queries/"+id+"/advance",cs,Map.of("expectedProcessed",result.path("processed").asInt()),null,200).path("data");
+        assertThat(result.path("processed").asInt()).isEqualTo(result.path("total").asInt());assertThat(result.path("status").asString()).isEqualTo("READY");
+        clearInvocations(provider);
+        mvc.perform(get(path()+"/distance-queries/"+id).header("Authorization","Bearer "+admin)).andExpect(status().isNotFound());
+        var filtered=mvc.perform(get(path()+"/distance-queries/"+id).param("query",sourceShopName()).param("size","1").header("Authorization","Bearer "+cs)).andExpect(status().isOk()).andReturn().getResponse();
+        assertThat(json.readTree(filtered.getContentAsString()).path("data").path("shops").path("records").get(0).path("id").asLong()).isEqualTo(sourceShop);
+        verifyNoInteractions(provider);assertThat(assignments()).isZero();
+        assertThat(db.queryForObject("select enabled from repair_shop where id=?",Boolean.class,sourceShop)).isFalse();
+        db.update("update work_order set version=version+1 where id=?",caseId);
+        mvc.perform(get(path()+"/distance-queries/"+id).header("Authorization","Bearer "+cs)).andExpect(status().isConflict());
+        verifyNoInteractions(provider);
+    }
+    private String sourceShopName(){return db.queryForObject("select name from repair_shop where id=?",String.class,sourceShop);}
     @Test void disabledDirectoryCandidatesAreSearchableWithoutChangingEligibilityOrCallingProvider()throws Exception{
         clearInvocations(provider);
         var response=mvc.perform(get(path()).param("query","合成电动车维修").param("size","1").header("Authorization","Bearer "+cs)).andExpect(status().isOk()).andReturn().getResponse();
