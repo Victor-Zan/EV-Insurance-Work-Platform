@@ -8,10 +8,13 @@ import com.evinsurance.platform.audit.application.AuditService.Action;
 import com.evinsurance.platform.document.application.FileService;
 import com.evinsurance.platform.document.application.FileAccess;
 import com.evinsurance.platform.foundation.api.ApiException;
+import com.evinsurance.platform.organization.api.OrganizationRequests;
+import com.evinsurance.platform.organization.application.OrganizationService;
 import com.evinsurance.platform.workorder.infrastructure.WorkOrderMapper;
 import java.util.*;
 import java.time.Instant;
 import java.nio.charset.StandardCharsets;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -19,7 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AccountActivationService {
-    public record Prepare(String username,String displayName,Role role,Long shopId){}
+    public record Prepare(String username,String displayName,Role role,Long shopId,String testShopNumber){}
     public record OwnerRequest(Long expectedVersion,boolean verified,String reason,Long existingOwnerId){}
     public record Invitation(long userId,String username,String url,Instant expiresAt,boolean alreadyActive){
         public Invitation(long userId,String username,String url,Instant expiresAt){this(userId,username,url,expiresAt,false);}
@@ -28,16 +31,38 @@ public class AccountActivationService {
         @Override public String toString(){return "InvitationCredential[credential omitted]";}
     }
     private final JdbcTemplate db;private final UserMapper users;private final UserService userService;private final PasswordEncoder encoder;private final AuditService audit;private final AccountFailureAudit failure;private final AccountRateLimit limits;private final AccountPublicUrls urls;private final WorkOrderMapper orders;private final FileAccess access;
-    public AccountActivationService(JdbcTemplate db,UserMapper users,UserService userService,PasswordEncoder encoder,AuditService audit,AccountFailureAudit failure,AccountRateLimit limits,AccountPublicUrls urls,WorkOrderMapper orders,FileAccess access){this.db=db;this.users=users;this.userService=userService;this.encoder=encoder;this.audit=audit;this.failure=failure;this.limits=limits;this.urls=urls;this.orders=orders;this.access=access;}
+    private final OrganizationService organization;
+    public AccountActivationService(JdbcTemplate db,UserMapper users,UserService userService,PasswordEncoder encoder,AuditService audit,AccountFailureAudit failure,AccountRateLimit limits,AccountPublicUrls urls,WorkOrderMapper orders,FileAccess access,OrganizationService organization){this.db=db;this.users=users;this.userService=userService;this.encoder=encoder;this.audit=audit;this.failure=failure;this.limits=limits;this.urls=urls;this.orders=orders;this.access=access;this.organization=organization;}
     public static String token(){byte[] bytes=new byte[32];new java.security.SecureRandom().nextBytes(bytes);return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);}
     public static String digest(String value){return FileService.hash(Objects.toString(value,"").getBytes(StandardCharsets.UTF_8));}
     public static Portal portal(AccessRow user){if(Portal.ADMIN.allows(user.roles()))return Portal.ADMIN;if(Portal.H5.allows(user.roles()))return Portal.H5;throw ApiException.denied();}
     @Transactional public Invitation prepare(Prepare request){
         CurrentUser.require().requireAdmin();if(request.role()==null||request.role()==Role.OWNER)throw ApiException.invalid("车主请从明确案件开通");
-        if(request.role()==Role.REPAIR_SHOP&&!Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM repair_shop WHERE id=? AND enabled)",Boolean.class,request.shopId())))throw ApiException.invalid("请选择有效合作网点");
         if(request.username()==null||!request.username().matches("[A-Za-z0-9_.-]{3,64}")||request.displayName()==null||request.displayName().isBlank()||request.displayName().length()>100)throw ApiException.invalid("账号或显示名称不符合要求");
+        Long shopId = request.shopId();
+        String testShopNumber = request.testShopNumber();
+        if (testShopNumber != null) {
+            if (request.role() != Role.REPAIR_SHOP || shopId != null || !testShopNumber.matches("[0-9]{1,18}")) {
+                throw ApiException.invalid("新建测试网点时，请只填写 1 至 18 位数字的自定义网点编号");
+            }
+        } else if (request.role() == Role.REPAIR_SHOP && !Boolean.TRUE.equals(db.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM repair_shop WHERE id=? AND enabled)", Boolean.class, shopId))) {
+            throw ApiException.invalid("请选择有效合作网点");
+        }
         limits.take("prepare:"+CurrentUser.require().id(),20);
-        var user=userService.create(new IdentityRequests.CreateUser(request.username(),request.displayName(),token(),Set.of(request.role()),request.shopId(),null));
+        if (testShopNumber != null) {
+            String shopName = "【测试】" + request.displayName().strip();
+            if (shopName.codePointCount(0, shopName.length()) > 100) {
+                throw ApiException.invalid("新建测试网点时，显示名最多 96 字符");
+            }
+            try {
+                shopId = organization.saveShop(null, new OrganizationRequests.Shop(
+                    shopName, "TEST-ACCOUNT-" + testShopNumber, true, null, null, null)).getId();
+            } catch (DuplicateKeyException error) {
+                throw ApiException.conflict("TEST_SHOP_NUMBER_TAKEN", "测试网点编号已使用，请填写其他编号");
+            }
+        }
+        var user=userService.create(new IdentityRequests.CreateUser(request.username(),request.displayName(),token(),Set.of(request.role()),shopId,null));
         users.markPending(user.id());return issue(user.id());
     }
     @Transactional public Invitation adminIssue(long userId){CurrentUser.require().requireAdmin();return issue(userId);}

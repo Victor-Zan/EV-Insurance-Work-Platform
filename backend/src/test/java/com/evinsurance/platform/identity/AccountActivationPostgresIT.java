@@ -82,6 +82,42 @@ class AccountActivationPostgresIT {
         call("/admin/account-invitations/accounts",admin,Map.of("username","invalid_shop","displayName","测试","role","REPAIR_SHOP","shopId",Long.MAX_VALUE),400);
         call("/admin/account-invitations/accounts",admin,Map.of("username","invalid_owner","displayName","测试","role","OWNER"),400);
     }
+    @Test void customNumberCreatesIndependentShopAndInvitesAccount() throws Exception {
+        String number = Long.toString(shopId);
+        var body = Map.of("username", "invited_test_shop", "displayName", "自定义门店",
+            "role", "REPAIR_SHOP", "testShopNumber", number);
+        String endpoint = "/admin/account-invitations/accounts";
+        call(endpoint, staff, body, 403);
+        var invite = call(endpoint, admin, body, 200);
+        long id = invite.path("userId").asLong();
+        long testShopId = db.queryForObject("SELECT shop_id FROM shop_account WHERE user_id=?", Long.class, id);
+        assertThat(testShopId).isNotEqualTo(shopId);
+        assertThat(db.queryForObject("SELECT code FROM repair_shop WHERE id=?", String.class, testShopId))
+            .isEqualTo("TEST-ACCOUNT-" + number);
+        assertThat(db.queryForObject("SELECT count(*) FROM shop_service_region WHERE shop_id=?", Long.class, testShopId)).isZero();
+        assertThat(db.queryForObject("SELECT count(*) FROM audit_log WHERE action='SHOP_CREATE' AND object_id=?",
+            Long.class, Long.toString(testShopId))).isEqualTo(1);
+        assertThat(call("/auth/activation/inspect", null, Map.of("token", raw(invite)), 200).path("shop").asText())
+            .isEqualTo("【测试】自定义门店");
+        activate(raw(invite), PASSWORD, 200);
+        assertThat(legacy("invited_test_shop", "H5")).isNotBlank();
+
+        var second = new HashMap<String, Object>(body);
+        second.put("username", "invited_test_shop_second");
+        call(endpoint, admin, second, 409);
+        second.put("shopId", shopId);
+        call(endpoint, admin, second, 400);
+        second.remove("shopId");
+        second.put("role", "CUSTOMER_SERVICE");
+        call(endpoint, admin, second, 400);
+    }
+
+    @Test void testShopIsRolledBackIfAccountCreationFails() throws Exception {
+        call("/admin/account-invitations/accounts", admin, Map.of("username", "dev_admin", "displayName", "重复账号",
+            "role", "REPAIR_SHOP", "testShopNumber", "009876"), 409);
+        assertThat(db.queryForObject("SELECT count(*) FROM repair_shop WHERE code='TEST-ACCOUNT-009876'", Long.class)).isZero();
+    }
+
     @Test void resendExpiryForgeryAndDisabledStateNeverResetOrEnableAccounts() throws Exception {
         var invite=prepare("CUSTOMER_SERVICE");long id=invite.path("userId").asLong();String original=raw(invite);
         var replacement=call("/admin/account-invitations/users/"+id,admin,Map.of(),200);

@@ -3201,6 +3201,13 @@ API用providerManaged=true和remaining=null表达本地不设累计上限、供�
 - 后端 Java 21 执行 mvnw.cmd -o -B -ntp -Ppostgres-it verify（定向 MapMigrationPostgresIT、MapRecommendationPostgresIT、WorkshopDirectoryPostgresIT），173 项单元和 48 项 PostgreSQL 集成通过，无跳过。Flyway 校验和构建通过。
 - 用户确认只修复本地。本机 5173 仍代理到 8080。只更新本机运行包中的派单地图类和网点目录 Mapper，并保留原程序的全部 49 份 SQL 资源。先备份旧包和本地 public schema，再由原守护启动新版。管理端代理和后端健康检查通过，运行中的 OpenAPI 确认三字地点关键词和新测距接口。Flyway 历史摘要一致。安装信息见 tmp/pickup-local-runtime/install.json。正式系统仍使用现有发布版本。
 
+## 2026-11-30 管理端试用网点建号
+
+- 「创建账号」下拉显示「客服账号」「网点账号」。选择网点账号后默认按显示名和自填编号创建带测试标识的启用网点，也可切换为填写已有网点 ID。
+- 试用建号使用已有网点建档、审计和邀请流程，网点、账号、绑定与邀请在同一事务提交。自填编号采用独立编码，网点系统 ID 由数据库生成，服务区域由管理员后续维护。发布包沿用当前迁移集合。
+- 管理端 `npm.cmd run lint`、`npm.cmd run typecheck`、`npm.cmd test`（343 项）和 `npm.cmd run build` 均通过。定向核对创建表单的中文选项、自填编号、已有网点及客服请求，全部通过。
+- 后端 Java 21 执行 `mvnw.cmd -o -B -ntp -Dit.test=AccountActivationPostgresIT,IdentityPostgresIT,WechatIdentityPostgresIT -Ppostgres-it verify`。173 项单元测试、37 项隔离 PostgreSQL 集成测试、Flyway V43 验证和构建全部通过。覆盖自填编号与已有系统 ID 相同、非管理员拒绝、重复编号冲突、失败回滚、邀请激活和网点登录。
+
 ### 2026-11-30 队友整版完整云端发布（验证准备）
 - 用户明确授权完整部署队友最新整版，覆盖此前“保留云端现状”的决定。代码基线main=f0362c3，云端当前ab9c337；本分支仅补充发布记录，不更改应用功能。
 - 范围：接车独立定位/三字地点、管理端界面及资金低核损协商应付规则整版；新增V43列与资金分析视图。保留真实配置、附件及历史业务资料。

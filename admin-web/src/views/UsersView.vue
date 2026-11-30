@@ -6,7 +6,12 @@ import { httpClient } from '@/shared/http/client'
 import type { ApiResponse, Page } from '@/shared/http/create-client'
 import type { Role, User } from '@/shared/auth/session'
 const users = ref<User[]>([]), total = ref(0), page = ref(1), error = ref(''), message = ref(''), busy = ref(false)
-const create = reactive({ username: '', displayName: '', password: '', role: 'CUSTOMER_SERVICE' as Role, shopId: '', ownerPhone: '' })
+const create = reactive({ username: '', displayName: '', password: '', role: 'CUSTOMER_SERVICE' as Role, shopId: '', newTestShop: true, testShopNumber: '', ownerPhone: '' })
+const createRoleOptions = [
+  { value: 'ADMIN', label: 'ADMIN' },
+  { value: 'CUSTOMER_SERVICE', label: '客服账号' },
+  { value: 'REPAIR_SHOP', label: '网点账号' },
+]
 const contactOpen=ref(false),contactId=ref(0),contactPhone=ref(''),contactReason=ref('')
 function openContact(user:User){contactId.value=user.id;contactPhone.value=user.ownerPhone??'';contactReason.value='';contactOpen.value=true}
 async function saveContact(){await run(async()=>{await httpClient.put(`/admin/users/${contactId.value}/owner-contact`,{phone:contactPhone.value.trim(),reason:contactReason.value.trim()});contactOpen.value=false;message.value='手机号已维护，历史绑定未改变';await load()})}
@@ -31,7 +36,13 @@ async function load() {
 async function submitCreate() {
   await run(async () => {
     try {
-      invitation.value=(await httpClient.post('/admin/account-invitations/accounts',{username:create.username,displayName:create.displayName,role:create.role,shopId:create.role==='REPAIR_SHOP'?Number(create.shopId):null})).data.data
+      const isShop = create.role === 'REPAIR_SHOP'
+      const testShopNumber = isShop && create.newTestShop ? create.testShopNumber.trim() : null
+      if (testShopNumber !== null && !/^[0-9]{1,18}$/.test(testShopNumber)) throw Error('请输入 1 至 18 位数字的自定义网点编号')
+      const shopId = isShop && !create.newTestShop ? Number(create.shopId) : null
+      invitation.value=(await httpClient.post('/admin/account-invitations/accounts',{
+        username:create.username, displayName:create.displayName, role:create.role, shopId, testShopNumber,
+      })).data.data
       message.value = '待激活账号已准备，请手动发送邀请'; await load()
     } finally { create.password = '' }
   })
@@ -52,8 +63,12 @@ onMounted(() => { void run(load) })
     <ElCard shadow="never"><h2>创建账号</h2><form @submit.prevent="submitCreate">
       <label>账号<ElInput v-model="create.username" autocomplete="off" /></label><label>显示名<ElInput v-model="create.displayName" /></label>
       <p>管理端账号沿用邀请开通；小程序用户直接微信登录，网点身份在下方账号列表按 ID 设置。</p>
-      <label>角色<ElSelect v-model="create.role"><ElOption v-for="role in ['ADMIN','CUSTOMER_SERVICE','REPAIR_SHOP']" :key="role" :label="role" :value="role" /></ElSelect></label>
-      <label v-if="create.role === 'REPAIR_SHOP'">网点 ID<ElInput v-model="create.shopId" inputmode="numeric" /></label>
+      <label>角色<ElSelect v-model="create.role"><ElOption v-for="role in createRoleOptions" :key="role.value" :label="role.label" :value="role.value" /></ElSelect></label>
+      <template v-if="create.role === 'REPAIR_SHOP'">
+        <ElCheckbox v-model="create.newTestShop">按显示名新建测试网点</ElCheckbox>
+        <label v-if="create.newTestShop">自定义网点编号<ElInput v-model="create.testShopNumber" inputmode="numeric" maxlength="18" placeholder="输入任意未用过的数字编号" /></label>
+        <label v-else>已有网点 ID<ElInput v-model="create.shopId" inputmode="numeric" /></label>
+      </template>
       <label v-if="create.role === 'OWNER'">车主手机号（用于工单精确匹配）<ElInput v-model="create.ownerPhone" maxlength="32" /></label>
       <ElButton type="primary" native-type="submit" :disabled="busy">创建</ElButton>
     </form></ElCard>
