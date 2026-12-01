@@ -3232,3 +3232,9 @@ API用providerManaged=true和remaining=null表达本地不设累计上限、供�
 - 计划：先验证并构建候选；执行服务器隔离迁移演练并生成匹配最终JAR的root演练证据；验证main无并发变化后合入发布记录并完整部署，保留备份/恢复证据。此前独立7cbd98e补丁不再使用。
 - 验证进展：管理端/H5的lint、typecheck、test、build通过。首轮CI在检出阶段失败：队友提交含无.gitmodules配置的临时工作树gitlink（.worktrees/fix-dispatch-address-location）。本次仅从Git索引移除该临时引用并忽略.worktrees，不删除本机目录，不改整版应用逻辑；修正后重新执行完整门禁。
 - 完整本地后端发现4处迁移测试仍以V42为最新版本，实际正确迁移到V43；同步精确版本、完整版本列表及升级数量断言，不删除测试或放宽数据/校验和要求。服务器使用候选精确JAR的私有克隆迁移演练已通过：107张表原字段、历史资金视图不变，新增列与约束正确，新旧后端均可在V43上健康启动，备份恢复演练通过。
+
+## 2026-12-01 README 与主线功能同步
+
+- 以 GitHub `main` 的 `78e0c30` 为基线，更新 README 的 V43 迁移、接车地点测距、试用网点建号和低核损协商应付说明。新增网页端本地运行和小程序浏览器预览步骤。全新 `dev` 演示库通过额外的 Flyway 路径加载仓库现有测试区划，为 V31.2 提供父级数据。
+- PowerShell 检查通过，覆盖 30 个相对链接及标题锚点、两段示例的语法、环境变量、默认端口、npm 脚本和 Flyway 路径与版本。`docker compose --env-file .env.example -f infra/docker-compose.yml -p ev-insurance-demo config --quiet` 通过，`docker compose up --help` 确认可用 `--wait`。`git diff --check` 通过。
+- 本轮为文档更新。Docker 引擎访问被本地权限拒绝，未验证空库实际启动、迁移和网页登录。小程序预览命令已与脚本对照，未重新构建或运行预览。应用测试、部署未执行。
