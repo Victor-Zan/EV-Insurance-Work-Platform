@@ -11,6 +11,7 @@
    OR (r.code='REPAIR_SHOP' AND sa.shop_id=w.shop_id AND #{kind} IN ('DISPATCHED','ARRIVED','OWNER_RECEIVED','RECEIPT_WITHDRAWN','PAY_UPDATED')))
  </select>
  <sql id="notificationFrom">
+  <bind name="demo" value="@com.evinsurance.platform.identity.domain.CurrentUser@isAllShopsDemo(user)"/>
   FROM in_app_notification n JOIN notification_event e ON e.audit_id=n.event_id JOIN work_order w ON w.id=e.work_order_id
   LEFT JOIN work_order_cancellation cancellation ON cancellation.work_order_id=w.id AND e.kind='CASE_CANCELLED'
   LEFT JOIN audit_log rejection ON rejection.id=e.audit_id AND e.kind='WORK_ORDER_DELETION_REJECTED'
@@ -19,8 +20,18 @@
   WHERE n.recipient_id=#{user} AND (w.status&lt;&gt;'DRAFT' OR e.kind IN ('WORK_ORDER_DELETION_REQUESTED','WORK_ORDER_DELETION_REJECTED'))
    AND EXISTS(SELECT 1 FROM app_user u JOIN user_role ur ON ur.user_id=u.id JOIN app_role r ON r.id=ur.role_id WHERE u.id=#{user} AND u.enabled AND r.code=n.recipient_role)
    AND (n.recipient_role IN ('ADMIN','CUSTOMER_SERVICE') OR (n.recipient_role='OWNER' AND w.owner_user_id=#{user})
-    OR (n.recipient_role='REPAIR_SHOP' AND ((e.kind='CASE_CANCELLED' AND cancellation.notify_shop AND cancellation.shop_id=e.shop_id AND cancellation.assignment_version=e.assignment_version) OR (e.kind&lt;&gt;'CASE_CANCELLED' AND a.assignment_version=e.assignment_version AND a.shop_id=e.shop_id AND w.shop_id=e.shop_id)) AND EXISTS(SELECT 1 FROM shop_account sa WHERE sa.user_id=#{user} AND sa.shop_id=e.shop_id)))
+    OR (n.recipient_role='REPAIR_SHOP' AND ((e.kind='CASE_CANCELLED' AND cancellation.notify_shop AND cancellation.shop_id=e.shop_id AND cancellation.assignment_version=e.assignment_version) OR (e.kind&lt;&gt;'CASE_CANCELLED' AND a.assignment_version=e.assignment_version AND a.shop_id=e.shop_id AND w.shop_id=e.shop_id)) AND (#{demo} OR EXISTS(SELECT 1 FROM shop_account sa WHERE sa.user_id=#{user} AND sa.shop_id=e.shop_id))))
  </sql>
+ <insert id="deliverDemo">
+  INSERT INTO in_app_notification(event_id,recipient_id,recipient_role)
+  SELECT e.audit_id,#{user},'REPAIR_SHOP' FROM notification_event e JOIN work_order w ON w.id=e.work_order_id
+  LEFT JOIN work_order_cancellation c ON c.work_order_id=w.id AND e.kind='CASE_CANCELLED'
+  <include refid="assignment"/>
+  WHERE w.status&lt;&gt;'DRAFT' AND e.kind IN ('DISPATCHED','ARRIVED','OWNER_RECEIVED','RECEIPT_WITHDRAWN','PAY_UPDATED','CASE_CANCELLED')
+   AND ((e.kind='CASE_CANCELLED' AND c.notify_shop AND c.shop_id=e.shop_id AND c.assignment_version=e.assignment_version)
+    OR (e.kind&lt;&gt;'CASE_CANCELLED' AND a.assignment_version=e.assignment_version AND a.shop_id=e.shop_id AND w.shop_id=e.shop_id))
+  ON CONFLICT DO NOTHING
+ </insert>
  <select id="count" resultType="long">SELECT count(*) <include refid="notificationFrom"/></select>
  <select id="unreadCount" resultType="long">SELECT count(*) <include refid="notificationFrom"/> AND nr.notification_id IS NULL</select>
  <insert id="readAll">
@@ -61,6 +72,7 @@
   )
  </sql>
  <sql id="taskScope">
+  <bind name="demo" value="@com.evinsurance.platform.identity.domain.CurrentUser@isAllShopsDemo(user)"/>
   FROM tasks t JOIN work_order w ON w.id=t.work_order_id LEFT JOIN todo_deadline d ON d.task_key=t.task_key
   WHERE true <if test="key != null">AND t.task_key=#{key}</if>
   AND (t.role_scope&lt;&gt;'DELETION_ADMIN' OR EXISTS(
@@ -71,7 +83,7 @@
    WHERE u.id=#{user} AND u.enabled AND ((r.code='ADMIN' AND t.role_scope IN ('ADMIN','DELETION_ADMIN'))
     OR (r.code='CUSTOMER_SERVICE' AND t.role_scope IN ('CS','OWNER_CS') AND u.id=w.current_responsible_id)
     OR (r.code='OWNER' AND t.role_scope='OWNER_CS' AND u.id=w.owner_user_id)
-    OR (r.code='REPAIR_SHOP' AND t.role_scope='SHOP' AND sa.shop_id=w.shop_id)))</if>
+    OR (r.code='REPAIR_SHOP' AND t.role_scope='SHOP' AND w.shop_id IS NOT NULL AND (#{demo} OR sa.shop_id=w.shop_id))))</if>
  </sql>
  <select id="todoCount" resultType="long"><include refid="tasks"/> SELECT count(*) <include refid="taskScope"/></select>
  <select id="todos" resultType="map"><include refid="tasks"/> SELECT t.task_key,t.work_order_id,t.kind,t.created_at,d.deadline,coalesce(d.version,0) version,

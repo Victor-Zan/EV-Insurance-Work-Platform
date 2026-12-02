@@ -4,7 +4,14 @@ import java.util.Set;
 import org.springframework.security.core.context.SecurityContextHolder;
 import com.evinsurance.platform.foundation.api.ApiException;
 
-public record CurrentUser(long id, String username, String displayName, Set<Role> roles, Long shopId, long authVersion) {
+public record CurrentUser(long id, String username, String displayName, Set<Role> roles, Long shopId, long authVersion, boolean allShopsDemo) {
+    public CurrentUser(long id,String username,String displayName,Set<Role> roles,Long shopId,long authVersion) {
+        this(id,username,displayName,roles,shopId,authVersion,false);
+    }
+    public static boolean isAllShopsDemo(long userId) {
+        var auth=SecurityContextHolder.getContext().getAuthentication();
+        return auth!=null && auth.getPrincipal() instanceof CurrentUser user && user.id()==userId && user.allShopsDemo();
+    }
     public static CurrentUser require() {
         var authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication == null || !(authentication.getPrincipal() instanceof CurrentUser user)) {

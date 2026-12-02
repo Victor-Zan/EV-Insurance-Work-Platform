@@ -14,8 +14,12 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final JwtService jwt; private final UserMapper users; private final ObjectMapper json;
     private final WechatBindingStore bindings; private final WechatLoginConfiguration wechat;
+    private DemoShopAccess demo;
     public JwtAuthenticationFilter(JwtService jwt,UserMapper users,ObjectMapper json,WechatBindingStore bindings,WechatLoginConfiguration wechat) {
         this.jwt=jwt;this.users=users;this.json=json;this.bindings=bindings;this.wechat=wechat;
+    }
+    public JwtAuthenticationFilter(JwtService jwt,UserMapper users,ObjectMapper json,WechatBindingStore bindings,WechatLoginConfiguration wechat,DemoShopAccess demo) {
+        this(jwt,users,json,bindings,wechat);this.demo=demo;
     }
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
@@ -48,7 +52,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     }
                 }
                 var authorities=row.roles().stream().map(role -> new SimpleGrantedAuthority("ROLE_"+role.name())).toList();
-                SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(row.current(),null,authorities));
+                var current=demo==null?row.current():demo.identify(row.current());
+                SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(current,null,authorities));
             } catch (JwtException | IllegalArgumentException | ClassCastException exception) {
                 write(response,401,"TOKEN_INVALID","Token invalid or expired; sign in again"); return;
             } catch (org.springframework.dao.DataAccessException exception) {

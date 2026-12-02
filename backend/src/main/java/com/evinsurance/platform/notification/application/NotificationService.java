@@ -36,12 +36,12 @@ public class NotificationService {
         if(row.get("requested_at")!=null)out.put("requestedAt",time(row.get("requested_at")));
         return out;
     }
-    public PageResponse<JsonNode> inbox(int page,int size){int offset=PageResponse.offset(page,size);long user=CurrentUser.require().id();projector.project();return new PageResponse<>(page,size,mapper.count(user),mapper.inbox(user,offset,size).stream().map(this::notice).toList());}
-    public JsonNode unreadCount(){long user=CurrentUser.require().id();projector.project();return json.createObjectNode().put("count",mapper.unreadCount(user));}
+    public PageResponse<JsonNode> inbox(int page,int size){int offset=PageResponse.offset(page,size);long user=CurrentUser.require().id();projector.project();if(CurrentUser.require().allShopsDemo())mapper.deliverDemo(CurrentUser.require().id());return new PageResponse<>(page,size,mapper.count(user),mapper.inbox(user,offset,size).stream().map(this::notice).toList());}
+    public JsonNode unreadCount(){long user=CurrentUser.require().id();projector.project();if(CurrentUser.require().allShopsDemo())mapper.deliverDemo(CurrentUser.require().id());return json.createObjectNode().put("count",mapper.unreadCount(user));}
     @Transactional public JsonNode read(long id){long user=CurrentUser.require().id();var row=mapper.visible(user,id);if(row==null)throw ApiException.denied();if(mapper.read(id,user)==1)audit.record(CurrentUser.require(),AuditService.Action.NOTIFICATION_READ,"NOTIFICATION",id,"Station notification read by its recipient");row.put("read_at",Instant.now());return notice(row);}
     @Transactional public JsonNode readAll(){
         var actor=CurrentUser.require();
-        projector.project();
+        projector.project();if(CurrentUser.require().allShopsDemo())mapper.deliverDemo(CurrentUser.require().id());
         int marked=mapper.readAll(actor.id());
         if(marked>0)audit.record(actor,AuditService.Action.NOTIFICATION_READ,"NOTIFICATION_INBOX",actor.id(),"Station notifications marked as read: "+marked);
         return json.createObjectNode().put("markedCount",marked);

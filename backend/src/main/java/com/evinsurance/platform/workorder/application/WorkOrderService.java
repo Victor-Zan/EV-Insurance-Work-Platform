@@ -647,6 +647,7 @@ public class WorkOrderService {
     }
 
     private String scope(CurrentUser actor) {
+        if(actor.allShopsDemo()) return "DEMO_SHOP";
         if(actor.roles().contains(Role.ADMIN)) return "ADMIN";
         if(actor.roles().contains(Role.CUSTOMER_SERVICE)) return "CUSTOMER_SERVICE";
         if(actor.roles().contains(Role.REPAIR_SHOP)&&actor.shopId()!=null) return "SHOP";

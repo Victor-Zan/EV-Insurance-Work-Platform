@@ -4,6 +4,7 @@ import java.time.Instant;
 import org.apache.ibatis.annotations.*;
 @Mapper
 public interface NotificationMapper {
+    void deliverDemo(@Param("user") long user);
     @Select("SELECT * FROM notification_event WHERE projected_at IS NULL ORDER BY audit_id FOR UPDATE SKIP LOCKED LIMIT 50") List<Map<String,Object>> claim();
     @Update("UPDATE notification_event SET projected_at=now() WHERE audit_id=#{id}") void projected(long id);
     @Insert("INSERT INTO in_app_notification(event_id,recipient_id,recipient_role) VALUES(#{event},#{user},#{role}) ON CONFLICT DO NOTHING") void deliver(@Param("event") long event,@Param("user") long user,@Param("role") String role);

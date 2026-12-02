@@ -34,6 +34,7 @@
   <sql id="scopeFilter">
     <where>
       <choose>
+        <when test="scope == 'DEMO_SHOP'">w.shop_id IS NOT NULL AND w.status&lt;&gt;'DRAFT'</when>
         <when test="scope == 'CUSTOMER_SERVICE'">(w.status&lt;&gt;'DRAFT' OR w.created_by=#{scopeId} OR w.current_responsible_id=#{scopeId})</when>
         <when test="scope == 'SHOP'">w.shop_id=#{scopeId}</when>
         <when test="scope == 'OWNER'">w.owner_user_id=#{scopeId}</when>
