@@ -3246,3 +3246,9 @@ API用providerManaged=true和remaining=null表达本地不设累计上限、供�
 - 原受信root发布器check/publish完成备份、健康检查和完整切换；未改发布器、凭据或main。迁移集合与原版本完全一致，正式库保持V43，无新表/列迁移。55张关键业务表原字段、配置及原迁移摘要发布前后均一致，服务active、维护解除。
 - 公网17项检查通过；UsersView-DjgyQbi5.js公网SHA256 dc512a66788d8a94b3ee4c8a7fdf66662a5495dc2ae50a5066e86cf7084988c9与CI产物一致，含testShopNumber及新建测试/绑定已有网点入口。未在正式库创建测试账号/案件、未调用真实高德做测试、未声称完成浏览器交互验收。
 - 服务器证据/var/backups/ev-insurance/teammate-release-20261201；本机证据C:/Users/Sherr/Documents/Codex/teammate-release-20261201/verification-summary.json。备份与上一完整版本保留，可按原受控流程回退。
+
+## 2026-12-01 README 与主线功能同步
+
+- 以 GitHub `main` 的 `78e0c30` 为基线，更新 README 的 V43 迁移、接车地点测距、试用网点建号和低核损协商应付说明。新增网页端本地运行和小程序浏览器预览步骤。全新 `dev` 演示库通过额外的 Flyway 路径加载仓库现有测试区划，为 V31.2 提供父级数据。
+- PowerShell 检查通过，覆盖 30 个相对链接及标题锚点、两段示例的语法、环境变量、默认端口、npm 脚本和 Flyway 路径与版本。`docker compose --env-file .env.example -f infra/docker-compose.yml -p ev-insurance-demo config --quiet` 通过，`docker compose up --help` 确认可用 `--wait`。`git diff --check` 通过。
+- 本轮为文档更新。Docker 引擎访问被本地权限拒绝，未验证空库实际启动、迁移和网页登录。小程序预览命令已与脚本对照，未重新构建或运行预览。应用测试、部署未执行。
