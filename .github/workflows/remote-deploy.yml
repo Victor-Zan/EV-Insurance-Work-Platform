@@ -61,7 +61,7 @@ jobs:
         run: |
           test "$REF" = refs/heads/main
           test "$REPOSITORY" = Victor-Zan/EV-Insurance-Work-Platform
-          case "$ACTOR" in Victor-Zan|xuerui522-lab) ;; *) echo "此账号尚未列入发布操作员"; exit 1;; esac
+          case "$ACTOR" in Victor-Zan|xuerui522-lab|fishingfishinfisherence-fei) ;; *) echo "此账号尚未列入发布操作员"; exit 1;; esac
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         if: env.DO_BUILD == 'true'
         with:
