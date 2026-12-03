@@ -1,7 +1,8 @@
 # 从 GitHub 发布正式平台
 
 入口：仓库 **Actions → Remote production deployment → Run workflow**，分支选 **main**。
-目前发布操作员：`Victor-Zan`、`xuerui522-lab`。其他有写权限的成员也须加入工作流的操作员列表。
+`Victor-Zan` 和 `xuerui522-lab` 可执行表中全部操作。`fishingfishinfisherence` 可执行 `deploy` 和 `status`。
+其他有写权限的成员也须加入工作流的操作员列表。
 
 ## 操作选项
 
