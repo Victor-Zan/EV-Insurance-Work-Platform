@@ -3,6 +3,8 @@ package com.evinsurance.platform.ocr.application;
 import com.evinsurance.platform.document.infrastructure.FileMapper;
 import com.evinsurance.platform.foundation.api.ApiException;
 import com.evinsurance.platform.identity.domain.*;
+import com.evinsurance.platform.identity.infrastructure.DemoShopAccess;
+import com.evinsurance.platform.identity.infrastructure.UserMapper;
 import com.evinsurance.platform.ocr.infrastructure.OcrRow;
 import com.evinsurance.platform.quotation.application.QuotationLifecycle;
 import com.evinsurance.platform.workorder.infrastructure.*;
@@ -13,8 +15,8 @@ import org.springframework.stereotype.Service;
 /** Scope is immutable; current assignment and source must still be valid on every operation. */
 @Service
 public class ShopQuoteOcrPolicy {
-    private final JdbcTemplate db;private final WorkOrderMapper orders;private final FileMapper files;
-    public ShopQuoteOcrPolicy(JdbcTemplate db,WorkOrderMapper orders,FileMapper files){this.db=db;this.orders=orders;this.files=files;}
+    private final JdbcTemplate db;private final WorkOrderMapper orders;private final FileMapper files;private final UserMapper users;private final DemoShopAccess demoAccess;
+    public ShopQuoteOcrPolicy(JdbcTemplate db,WorkOrderMapper orders,FileMapper files,UserMapper users,DemoShopAccess demoAccess){this.db=db;this.orders=orders;this.files=files;this.users=users;this.demoAccess=demoAccess;}
     public Map<String,Object> scope(UUID job){var rows=db.queryForList("SELECT * FROM shop_quote_ocr_scope WHERE job_id=?",job);return rows.isEmpty()?null:rows.getFirst();}
     public WorkOrderEntity shopCase(UUID id,Integer version,boolean lock){
         var actor=CurrentUser.require();if(!actor.roles().contains(Role.REPAIR_SHOP)||actor.shopId()==null)throw ApiException.denied();
@@ -39,6 +41,10 @@ public class ShopQuoteOcrPolicy {
         var assignment=orders.activeAssignment(caseId);long shop=((Number)scope.get("shop_id")).longValue();
         if(!Objects.equals(order.getShopId(),shop)||assignment==null||!Objects.equals(assignment.getShopId(),shop)||!"ACCEPTED".equals(assignment.getStatus())||assignment.getAssignmentVersion()!=((Number)scope.get("assignment_version")).intValue())return false;
         if(lock)db.queryForList("SELECT id FROM app_user WHERE id=? FOR SHARE",job.createdBy());
-        return sourceValid(job,scope)&&Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM app_user u JOIN user_role ur ON ur.user_id=u.id JOIN app_role r ON r.id=ur.role_id JOIN shop_account sa ON sa.user_id=u.id WHERE u.id=? AND u.enabled AND r.code='REPAIR_SHOP' AND sa.shop_id=?)",Boolean.class,job.createdBy(),shop));
+        if(!sourceValid(job,scope))return false;
+        // Background workers have no HTTP security context: reload the creator and the explicit demo grant.
+        var actor=users.accessById(job.createdBy());
+        if(actor==null||!actor.enabled()||!actor.activated()||!actor.bindingValid()||!actor.roles().contains(Role.REPAIR_SHOP))return false;
+        return Objects.equals(actor.shopId(),shop)||demoAccess.identify(actor.current()).allShopsDemo();
     }
 }
