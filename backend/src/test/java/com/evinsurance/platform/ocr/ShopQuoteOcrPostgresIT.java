@@ -45,11 +45,13 @@ class ShopQuoteOcrPostgresIT {
     @DynamicPropertySource static void properties(DynamicPropertyRegistry r){
         String locations=testLocations();r.add("spring.flyway.locations",()->locations);
         String url=Objects.requireNonNull(System.getenv("TEST_DB_URL"));r.add("spring.datasource.url",()->url+(url.contains("?")?"&":"?")+"currentSchema="+SCHEMA);r.add("spring.datasource.username",()->System.getenv("TEST_DB_USERNAME"));r.add("spring.datasource.password",()->System.getenv("TEST_DB_PASSWORD"));r.add("spring.flyway.schemas",()->SCHEMA);r.add("spring.flyway.default-schema",()->SCHEMA);
-        r.add("OCR_WORKER_ENABLED",()->"false");r.add("JWT_SECRET_BASE64",()->SECRET);r.add("JWT_TTL_SECONDS",()->"1800");for(String role:List.of("ADMIN","CUSTOMER_SERVICE","REPAIR_SHOP","OWNER"))r.add("DEV_"+role+"_PASSWORD",()->PASSWORD);
+        r.add("DEMO_REPAIR_SHOP_USER_ID",()->"90000077");r.add("DEMO_REPAIR_SHOP_USERNAME",()->"ocr_demo_worker");r.add("OCR_WORKER_ENABLED",()->"false");r.add("JWT_SECRET_BASE64",()->SECRET);r.add("JWT_TTL_SECONDS",()->"1800");for(String role:List.of("ADMIN","CUSTOMER_SERVICE","REPAIR_SHOP","OWNER"))r.add("DEV_"+role+"_PASSWORD",()->PASSWORD);
         for(String name:List.of("MINIO_ENDPOINT","MINIO_ACCESS_KEY","MINIO_SECRET_KEY","MINIO_BUCKET"))r.add(name,()->Objects.requireNonNull(System.getenv("TEST_"+name)));
     }
     @Autowired MockMvc mvc;@Autowired ObjectMapper json;@Autowired JdbcTemplate db;@Autowired Flyway flyway;@Autowired OcrMapper jobs;@Autowired OcrSources sources;@Autowired OcrTaskStore tasks;@Autowired ObjectStorageService storage;
     @MockitoBean OcrProvider provider;
+    @Autowired com.evinsurance.platform.identity.infrastructure.UserMapper users;
+    @Autowired com.evinsurance.platform.identity.infrastructure.JwtService jwt;
     String admin,cs,shop,owner;long shopId,region;byte[] image,raw;
     @BeforeEach void setup() throws Exception {
         db.update("DELETE FROM account_rate_limit");
@@ -90,6 +92,33 @@ class ShopQuoteOcrPostgresIT {
     Map<String,Object> item(String name,String quantity,String price){return Map.of("index",0,"description",name,"quantity",quantity,"unitPrice",price,"unit","条","lineAmount","25.00");}
     JsonNode apply(String c,String j,int revision,int code) throws Exception{return post(shop,base(c)+"/"+j+"/apply",Map.of("expectedVersion",revision,"items",List.of(item("人工核对合成轮胎","2","12.50"))),code);}
     Map<String,Object> rawRequest(int version,String job,int revision){return Map.of("expectedVersion",version,"assignmentVersion",1,"lines",List.of(Map.of("description","人工核对合成轮胎","quantity",2,"unitPrice","12.50","ocr",Map.of("jobId",job,"revision",revision,"itemIndex",0))));}
+    @Test void backgroundWorkerReloadsExplicitDemoGrantAndStillRejectsOtherShopsAndRevocation() throws Exception {
+        String c=arrived();
+        long foreign=db.queryForObject("INSERT INTO repair_shop(name,code) VALUES('Synthetic OCR other shop',?) RETURNING id",Long.class,"OCR-"+UUID.randomUUID().toString().substring(0,16));
+        for(long id:List.of(90000077L,90000078L)){
+            String name=id==90000077L?"ocr_demo_worker":"ocr_regular_worker";
+            db.update("INSERT INTO app_user(id,username,display_name,password_hash,enabled,activated) SELECT ?,?,'Synthetic OCR worker',password_hash,true,true FROM app_user WHERE username='dev_repair_shop'",id,name);
+            users.addRole(id,"REPAIR_SHOP");users.addShopAccount(id,foreign,users.accessByUsername("dev_admin").id());
+        }
+        String demo=jwt.issue(users.accessById(90000077L).current()).accessToken();
+        String ordinary=jwt.issue(users.accessById(90000078L).current()).accessToken();
+        upload(ordinary,c,1,"SHOP_QUOTE",image,UUID.randomUUID().toString(),403);
+        String j=upload(demo,c,1,"SHOP_QUOTE",image,UUID.randomUUID().toString(),200).path("id").asString();
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        tick();
+        assertThat(jobs.find(UUID.fromString(j)).state()).isEqualTo("SUCCEEDED");
+        assertThat(get(demo,base(c)+"/"+j+"/program",200).path("items").size()).isGreaterThan(0);
+        get(ordinary,base(c)+"/"+j,403);
+        assertThat(users.accessById(90000077L).shopId()).isEqualTo(foreign);
+        assertThat(db.queryForObject("SELECT shop_id FROM shop_quote_ocr_scope WHERE job_id=?::uuid",Long.class,j)).isEqualTo(shopId);
+        String revoked=upload(demo,c,1,"SHOP_QUOTE",image(7),UUID.randomUUID().toString(),200).path("id").asString();
+        db.update("UPDATE app_user SET enabled=false WHERE id=90000077");
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        tick();
+        assertThat(jobs.find(UUID.fromString(revoked)).state()).isEqualTo("FAILED");
+        assertThat(jobs.find(UUID.fromString(revoked)).errorCode()).isEqualTo("SOURCE_ACCESS_CHANGED");
+        assertThat(db.queryForObject("SELECT count(*) FROM quote_raw WHERE work_order_id=?::uuid",Long.class,c)).isZero();
+    }
     @Test void fullShopFlowHumanConfirmationOriginalSubmissionAndImmutableVersionLineage() throws Exception {
         String c=arrived(),j=upload(c);tick();var result=get(shop,base(c)+"/"+j,200);assertThat(result.at("/candidate/items/0/unit").asString()).isEqualTo("条");assertThat(result.at("/candidate/items/1/quantity").asString()).isEmpty();assertThat(result.at("/candidate/items/1/unitPrice").asString()).isEmpty();
         post(shop,"quotations/cases/"+c+"/raw-quotes",rawRequest(0,j,0),409);var confirmed=apply(c,j,0,200);assertThat(confirmed.path("confirmed").asBoolean()).isTrue();assertThat(db.queryForObject("SELECT count(*) FROM quote_raw WHERE work_order_id=?::uuid",Long.class,c)).isZero();
